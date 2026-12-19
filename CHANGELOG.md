@@ -3,6 +3,17 @@
 All notable changes. The plugin follows [semantic versioning](https://semver.org);
 the web app ships from `main`.
 
+## [0.7.0] - 2026-12-19
+
+- **Pair each computer again after upgrading.** The new upload flow is incompatible
+  with 0.6.0. In **Tools → Better Clips Settings**, sign in with Google, confirm
+  **Made for kids?**, choose the audio track and click **Save**.
+- OBS keeps a local MP4 and uploads through Better Clips to YouTube as unlisted.
+  Turn on **Review each clip before uploading** to choose local-only saves.
+  OBS stores a device token instead of a Google refresh token.
+- The dashboard lists uploads reported by OBS, not your entire channel. Quick
+  edit and FilmCraft can export private edits without posting them to YouTube.
+
 ## [0.6.0] - 2026-11-26
 
 - YouTube is the only upload destination. Connect your channel from the Better Clips dock.
@@ -215,6 +226,7 @@ the web app ships from `main`.
   clips to Cloudflare R2 without writing them to disk.
 - The clips web app to browse, preview, trim, keep, delete and share clips.
 
+[0.7.0]: https://github.com/aarsh21/better-clips/releases/tag/0.7.0
 [0.6.0]: https://github.com/aarsh21/better-clips/releases/tag/0.6.0
 [0.5.0]: https://github.com/aarsh21/better-clips/releases/tag/0.5.0
 [0.4.0]: https://github.com/aarsh21/better-clips/releases/tag/0.4.0

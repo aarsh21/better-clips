@@ -4,19 +4,31 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0f0e0d" />
+    <meta name="theme-color" content="#0c0e10" />
+    <link
+      rel="preload"
+      href="/fonts/figtree.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <meta
+      name="description"
+      content="Save OBS replays as local MP4s and upload them to YouTube as unlisted videos. Edit a sample or your own MP4 in the browser without signing in."
+    />
     <script>
       /* Apply the saved theme before the first paint (theme-provider.tsx). */
       try {
         const saved = localStorage.getItem("theme") || "dark"
         const dark =
           saved === "dark" ||
-          (saved === "system" && matchMedia("(prefers-color-scheme: dark)").matches)
+          (saved === "system" &&
+            matchMedia("(prefers-color-scheme: dark)").matches)
         document.documentElement.classList.toggle("dark", dark)
         document.documentElement.classList.toggle("light", !dark)
       } catch {}
     </script>
-    <title>Better Clips</title>
+    <title>Better Clips · Save OBS replays and edit MP4s in your browser</title>
   </head>
   <body>
     <div id="root"></div>

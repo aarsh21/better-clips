@@ -1,13 +1,16 @@
 import {
   DesktopIcon,
+  FilmStripIcon,
   MoonIcon,
   PlugsConnectedIcon,
   SunIcon,
+  UserCircleIcon,
   YoutubeLogoIcon,
 } from "@phosphor-icons/react"
 
 import type { SettingsTab } from "@/components/settings-dialog"
-import { YOUTUBE_RED } from "@/components/youtube"
+import { Kbd } from "@/components/ui/kbd"
+import { DialogClose } from "@/components/ui/dialog"
 import { useTheme } from "@/components/theme-provider"
 import {
   Command,
@@ -18,13 +21,8 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command"
-import {
-  dayLabel,
-  displayTitle,
-  durationOf,
-  formatDuration,
-  type Clip,
-} from "@/lib/api"
+import { dayLabel, durationOf, formatDuration, type Clip } from "@/lib/api"
+import { clipVisibility } from "@/lib/clip-actions"
 import { useClipTime } from "@/lib/clock"
 
 const THEMES = [
@@ -60,23 +58,44 @@ export function SearchDialog({
       onOpenChange={onOpenChange}
       title="Search"
       description="Find a clip or run a command"
-      className="sm:max-w-xl"
+      className="top-[5dvh] max-w-[calc(100%-1rem)] translate-y-0 rounded-xl sm:top-[14dvh] sm:max-w-xl"
     >
-      <Command loop filter={matchWords}>
-        <CommandInput placeholder="Search clips, days, commands…" />
-        <CommandList className="max-h-[min(60vh,28rem)]">
-          <CommandEmpty>Nothing matches.</CommandEmpty>
+      <Command
+        loop
+        filter={matchWords}
+        className="relative [&_[cmdk-item]]:cursor-pointer [&_[cmdk-item]]:text-sm [&_[cmdk-item][aria-selected=true]]:bg-primary/10 [&_[data-slot=input-group]]:h-13 [&_[data-slot=input-group]]:bg-transparent [&_[data-slot=input-group]]:pl-2"
+      >
+        <CommandInput
+          className="pr-14 text-base"
+          placeholder="Search clips, days, commands…"
+        />
+        <DialogClose
+          aria-label="Close"
+          className="absolute top-2 right-2 flex h-9 items-center rounded-md px-2 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <span className="sm:hidden">Close</span>
+          <Kbd className="hidden sm:inline-flex">Esc</Kbd>
+        </DialogClose>
+        <CommandList className="max-h-[min(60dvh,26rem,84dvh-6rem)] scroll-py-2 p-2">
+          <CommandEmpty className="px-4 py-10 text-sm text-muted-foreground">
+            No results. Try a clip name, category or date.
+          </CommandEmpty>
           {clips.length > 0 && (
             <CommandGroup heading="Clips">
               {clips.map((clip) => (
                 <CommandItem
                   key={clip.key}
+                  className="gap-3 [&>svg:last-child]:hidden"
                   value={clip.key}
                   keywords={[
                     clip.title,
                     clip.category,
                     clip.day,
                     dayLabel(clip.day),
+                    clipVisibility(clip),
+                    clip.videoId !== null
+                      ? "YouTube original"
+                      : "FilmCraft copy",
                   ]}
                   onSelect={run(() => onOpenClip(clip.key))}
                 >
@@ -88,14 +107,14 @@ export function SearchDialog({
           <CommandGroup heading="Settings">
             <CommandItem onSelect={run(() => onSettings("obs"))}>
               <PlugsConnectedIcon />
-              Connect OBS
+              Pair OBS
             </CommandItem>
             <CommandItem
-              keywords={["google", "channel"]}
-              onSelect={run(() => onSettings("youtube"))}
+              keywords={["google", "devices", "sign out"]}
+              onSelect={run(() => onSettings("account"))}
             >
-              <YoutubeLogoIcon />
-              YouTube
+              <UserCircleIcon />
+              Account and paired devices
             </CommandItem>
             {THEMES.map(({ theme: value, label, icon: Icon }) => (
               <CommandItem
@@ -110,6 +129,10 @@ export function SearchDialog({
             ))}
           </CommandGroup>
         </CommandList>
+        <div className="hidden items-center justify-end gap-1.5 border-t px-4 py-2 text-xs text-muted-foreground sm:flex">
+          <Kbd>↑</Kbd>
+          <Kbd>↓</Kbd> Navigate <Kbd className="ml-3">↵</Kbd> Select
+        </div>
       </Command>
     </CommandDialog>
   )
@@ -131,37 +154,27 @@ function matchWords(value: string, search: string, keywords?: string[]) {
 
 function ClipRow({ clip }: { clip: Clip }) {
   const clipTime = useClipTime()
-  const thumbnail = clip.thumbnail
+  const original = clip.videoId !== null
   const duration = durationOf(clip)
 
   return (
     <>
-      <span className="relative aspect-video w-14 shrink-0 overflow-hidden bg-muted">
-        {thumbnail && (
-          <img
-            src={thumbnail}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            className="absolute inset-0 size-full object-cover"
-          />
-        )}
+      <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
+        {original ? <YoutubeLogoIcon /> : <FilmStripIcon />}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex items-center gap-1.5 truncate font-medium">
-          {displayTitle(clip)}
-          <YoutubeLogoIcon
-            weight="fill"
-            aria-label="On YouTube"
-            className={`size-3.5 ${YOUTUBE_RED}`}
-          />
-        </span>
-        <span className="text-[11px] text-muted-foreground tabular-nums">
-          {clip.category && `${clip.category} · `}
+        <span className="truncate text-sm font-semibold">{clip.title}</span>
+        <span className="truncate text-[13px] text-muted-foreground tabular-nums">
+          {clipVisibility(clip)}
+          {original && " on YouTube"} · {clip.category && `${clip.category} · `}
           {dayLabel(clip.day)} · {clipTime(clip.time)}
-          {duration ? ` · ${formatDuration(duration)}` : ""}
         </span>
       </span>
+      {duration > 0 && (
+        <span className="text-[13px] text-muted-foreground tabular-nums">
+          {formatDuration(duration)}
+        </span>
+      )}
     </>
   )
 }

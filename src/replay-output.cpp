@@ -210,8 +210,8 @@ void snapshot(ReplayR2 *r, Clip *clip, int64_t end)
 					break;
 				}
 #endif
-			if (mixer >= 0 && mixer + 1 == clip->youtube.audio_track)
-				clip->youtube_audio_index = static_cast<int>(i);
+			if (mixer >= 0 && mixer + 1 == clip->library.audio_track)
+				clip->audio_index = static_cast<int>(i);
 			clip->audio.emplace_back();
 			fill_audio_track(clip->audio.back(), encoder, i);
 		}
@@ -428,7 +428,7 @@ void replay_request_save(obs_output_t *output)
 	const auto timestamp = static_cast<int64_t>(os_gettime_ns() / 1000);
 	auto clip = std::make_unique<Clip>();
 	clip->recorded_at = time(nullptr);
-	clip->youtube = get_youtube_settings();
+	clip->library = get_library_settings();
 	if (char *dir = obs_frontend_get_current_record_output_path()) {
 		clip->save_dir = dir;
 		bfree(dir);

@@ -42,10 +42,17 @@ fi
 
 # OBS_R2_PACKAGE installs a local package instead, for testing.
 if [ -n "${OBS_R2_PACKAGE:-}" ]; then
-	PACKAGE="$OBS_R2_PACKAGE"
+	# The ar/bsdtar fallbacks change directory before unpacking.
+	case "$OBS_R2_PACKAGE" in
+	/*) PACKAGE="$OBS_R2_PACKAGE" ;;
+	*) PACKAGE="$PWD/$OBS_R2_PACKAGE" ;;
+	esac
 else
 	TAG=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest")
 	VERSION=${TAG##*/}
+	case "$VERSION" in
+	0.[0-6].*) fail "YouTube uploads through Better Clips need version 0.7.0 or newer. No compatible release is available yet." ;;
+	esac
 	case "$OS" in
 	macos) ASSET="better-clips-$VERSION-macos-universal.pkg" ;;
 	linux) ASSET="better-clips-$VERSION-x86_64-linux-gnu.deb" ;;
@@ -88,10 +95,15 @@ else
 	trap 'rm -rf "$TMP" "$STAGE"' EXIT
 	mkdir -p "$STAGE/bin/64bit" "$STAGE/data"
 	cp "$SO" "$STAGE/bin/64bit/better-clips.so"
-	[ -s "$LOCALE/en-US.ini" ] && [ -n "$LOCALE" ] || fail 'The package is missing its locale.'
+	[ -n "$LOCALE" ] && [ -s "$LOCALE/en-US.ini" ] || fail 'The package is missing its locale.'
 	cp -R "$LOCALE" "$STAGE/data/locale"
-	DEPS=$(LC_ALL=C ldd "$STAGE/bin/64bit/better-clips.so") || fail 'Cannot load the staged Linux plugin.'
-	case "$DEPS" in *'not found'*) fail "Missing plugin libraries: $(printf '%s\n' "$DEPS" | awk '/not found/{print $1}')";; esac
+	# Older OBS versions can have the right library names but lack required functions.
+	DEPS=$(LC_ALL=C ldd -r "$STAGE/bin/64bit/better-clips.so" 2>&1) || fail 'Cannot load the staged Linux plugin.'
+	case "$DEPS" in
+	*'not found'*|*'undefined symbol:'*)
+		fail "Missing or incompatible plugin libraries (requires OBS 31 or newer):
+$(printf '%s\n' "$DEPS" | grep -E 'not found|undefined symbol:' | head -n 5)" ;;
+	esac
 	nm -D --defined-only "$STAGE/bin/64bit/better-clips.so" | grep -q ' obs_module_load$' || fail 'The package does not contain a loadable OBS module (requires nm).'
 	BACKUP="$OBS_CONFIG/plugin-backups/better-clips"
 	if [ -e "$PLUGIN" ]; then
@@ -120,7 +132,8 @@ fi
 
 
 say "Installed to $PLUGIN"
-say "In OBS, open Tools > Better Clips Settings and sign in with YouTube."
+say "In OBS, open Tools > Better Clips Settings, sign in with Google, check the audience and click Save."
+say "Replays are saved locally and uploaded to YouTube as unlisted. Anyone with the link can watch."
 
 # Open OBS, if this is a desktop session.
 if [ "$OS" = macos ]; then

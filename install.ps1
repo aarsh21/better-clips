@@ -32,6 +32,9 @@ try {
         $Response = $Request.GetResponse()
         $Version = $Response.ResponseUri.AbsolutePath.Split('/')[-1]
         $Response.Close()
+        if ([version]$Version -lt [version]'0.7.0') {
+            Fail 'YouTube uploads through Better Clips need version 0.7.0 or newer. No compatible release is available yet.'
+        }
         $Asset = "better-clips-$Version-windows-x64.zip"
         Say "Downloading Better Clips $Version..."
         $Zip = Join-Path $Temp $Asset
@@ -40,9 +43,11 @@ try {
 
     # Unpack here first, then copy, so the elevated step is one short command.
     $Unpacked = Join-Path $Temp 'unpacked'
-    Expand-Archive -Path $Zip -DestinationPath $Unpacked -Force
+    Expand-Archive -LiteralPath $Zip -DestinationPath $Unpacked -Force
     $Source = Join-Path $Unpacked 'better-clips'
-    if (-not (Test-Path (Join-Path $Source 'bin\64bit\better-clips.dll'))) { Fail 'The download has no plugin in it.' }
+    $Dll = Join-Path $Source 'bin\64bit\better-clips.dll'
+    if (-not (Test-Path -LiteralPath $Dll -PathType Leaf)) { Fail 'The download has no plugin in it.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $Source 'data\locale\en-US.ini') -PathType Leaf)) { Fail 'The package is missing its locale.' }
 
     $Plugins = Join-Path $env:ProgramData 'obs-studio\plugins'
     $Plugin = Join-Path $Plugins 'better-clips'
@@ -59,15 +64,15 @@ try {
 [DllImport("kernel32")] public static extern bool FreeLibrary(IntPtr module);
 '@
     }
-    $Dll = Join-Path $Source 'bin\64bit\better-clips.dll'
     $Cookie = [Native.BetterClipsLoader]::AddDllDirectory((Join-Path $ObsDir 'bin\64bit'))
+    if ($Cookie -eq [IntPtr]::Zero) { Fail "Could not find the OBS runtime in $ObsDir\bin\64bit." }
     try {
         $Module = [Native.BetterClipsLoader]::LoadLibraryEx($Dll, [IntPtr]::Zero, 0xD00)
         if ($Module -eq [IntPtr]::Zero) { Fail 'The new plugin or one of its OBS dependencies could not be loaded. Check your OBS installation.' }
         try {
             if ([Native.BetterClipsLoader]::GetProcAddress($Module, 'obs_module_load') -eq [IntPtr]::Zero) { Fail 'Not an OBS plugin.' }
         } finally { [void][Native.BetterClipsLoader]::FreeLibrary($Module) }
-    } finally { if ($Cookie -ne [IntPtr]::Zero) { [void][Native.BetterClipsLoader]::RemoveDllDirectory($Cookie) } }
+    } finally { [void][Native.BetterClipsLoader]::RemoveDllDirectory($Cookie) }
     $Hash = (Get-FileHash -LiteralPath $Dll).Hash
     Say 'Installing the plugin...'
     function Quote($Path) { "'" + $Path.Replace("'", "''") + "'" }
@@ -119,11 +124,12 @@ try {
     if (Test-Path -LiteralPath $Old) { Remove-Item -LiteralPath $Old -Recurse -Force }
 
 } finally {
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue -Path $Temp
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue -LiteralPath $Temp
 }
 
 Say "Installed to $Plugin"
-Say 'In OBS, open Tools > Better Clips Settings and sign in with YouTube.'
+Say 'In OBS, open Tools > Better Clips Settings, sign in with Google, check the audience and click Save.'
+Say 'Replays are saved locally and uploaded to YouTube as unlisted. Anyone with the link can watch.'
 
 # Open OBS. It must start from its own folder to find its files.
 $ObsBin = Join-Path $ObsDir 'bin\64bit'

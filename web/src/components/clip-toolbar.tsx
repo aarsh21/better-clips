@@ -1,131 +1,95 @@
-import * as React from "react"
 import {
   CaretDownIcon,
+  RowsIcon,
   SortAscendingIcon,
-  TagSimpleIcon,
+  SquaresFourIcon,
 } from "@phosphor-icons/react"
-
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { SORTS, type Sort } from "@/lib/view"
 
-const ALL = "\u0000all"
+const layoutButton =
+  "grid h-8 w-9 place-items-center rounded-md transition-colors hover:text-foreground aria-pressed:bg-card aria-pressed:text-primary aria-pressed:shadow-xs aria-pressed:ring-1 aria-pressed:ring-border sm:h-7 sm:w-8"
 
-const categoryLabel = (name: string) => name || "No category"
-
-/* Above the grid: which category to show, and in what order. */
 export function ClipToolbar({
-  categories,
-  category,
-  onCategory,
   sort,
   onSort,
+  list,
+  onLayout,
 }: {
-  categories: { name: string; count: number }[]
-  category: string | null
-  onCategory: (category: string | null) => void
   sort: Sort
   onSort: (sort: Sort) => void
+  list: boolean
+  onLayout: (list: boolean) => void
 }) {
-  const total = categories.reduce((n, c) => n + c.count, 0)
+  const current = SORTS.find((s) => s.value === sort)?.label
 
   return (
-    <div className="mb-4 flex items-center justify-between gap-2">
-      <Menu
-        label="Category"
-        icon={TagSimpleIcon}
-        current={category === null ? "All categories" : categoryLabel(category)}
-        value={category ?? ALL}
-        onValue={(v) => onCategory(v === ALL ? null : v)}
-        options={[
-          { value: ALL, label: "All categories", count: total },
-          ...categories.map((c) => ({
-            value: c.name,
-            label: categoryLabel(c.name),
-            count: c.count,
-          })),
-        ]}
-      />
-      <Menu
-        label="Sort by"
-        icon={SortAscendingIcon}
-        align="end"
-        current={SORTS.find((s) => s.value === sort)?.label ?? "Sort"}
-        value={sort}
-        onValue={onSort}
-        options={SORTS}
-      />
-    </div>
-  )
-}
-
-function Menu<T extends string>({
-  label,
-  icon: Icon,
-  current,
-  value,
-  onValue,
-  options,
-  align,
-}: {
-  label: string
-  icon: React.ElementType
-  current: string
-  value: T
-  onValue: (value: T) => void
-  options: { value: T; label: string; count?: number }[]
-  align?: "start" | "end"
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={`${label}: ${current}`}
-            className="min-w-0 text-muted-foreground hover:text-foreground data-popup-open:text-foreground"
-          />
-        }
-      >
-        <Icon />
-        <span className="truncate">{current}</span>
-        <CaretDownIcon data-icon="inline-end" className="size-3" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align={align} className="w-auto max-w-72 min-w-48">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>{label}</DropdownMenuLabel>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuRadioGroup
-          value={value}
-          onValueChange={(v) => {
-            const picked = options.find((o) => o.value === v)
-
-            if (picked) onValue(picked.value)
-          }}
+    <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-3">
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={`Sort by: ${current}`}
+              className="px-2 text-foreground/80 hover:text-foreground max-sm:h-9"
+            />
+          }
         >
-          {options.map((o) => (
-            <DropdownMenuRadioItem key={o.value} value={o.value}>
-              <span className="truncate">{o.label}</span>
-              {o.count !== undefined && (
-                <span className="ml-auto pl-3 text-muted-foreground tabular-nums">
-                  {o.count}
-                </span>
-              )}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          <SortAscendingIcon className="size-4 text-muted-foreground" />
+          <span className="hidden sm:inline">{current}</span>
+          <span className="sm:hidden">Sort</span>
+          <CaretDownIcon className="hidden size-3 text-muted-foreground sm:block" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-40">
+          <DropdownMenuRadioGroup
+            value={sort}
+            onValueChange={(value) => {
+              const choice = SORTS.find((s) => s.value === value)
+
+              if (choice) onSort(choice.value)
+            }}
+          >
+            {SORTS.map((s) => (
+              <DropdownMenuRadioItem key={s.value} value={s.value}>
+                {s.label}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <div
+        role="group"
+        aria-label="Library layout"
+        data-list={list}
+        className="flex rounded-lg bg-muted p-0.5 text-muted-foreground"
+      >
+        <button
+          aria-label="Grid view"
+          title="Grid view"
+          aria-pressed={!list}
+          onClick={() => onLayout(false)}
+          className={layoutButton}
+        >
+          <SquaresFourIcon weight={list ? "regular" : "fill"} />
+        </button>
+        <button
+          aria-label="List view"
+          title="List view"
+          aria-pressed={list}
+          onClick={() => onLayout(true)}
+          className={layoutButton}
+        >
+          <RowsIcon weight={list ? "fill" : "regular"} />
+        </button>
+      </div>
+    </div>
   )
 }

@@ -14,9 +14,17 @@ set(CMAKE_FIND_PACKAGE_TARGETS_GLOBAL TRUE)
 
 set(CPACK_PACKAGE_NAME "${CMAKE_PROJECT_NAME}")
 set(CPACK_PACKAGE_VERSION "${CMAKE_PROJECT_VERSION}")
-set(CPACK_PACKAGE_FILE_NAME "${CPACK_PACKAGE_NAME}-${CPACK_PACKAGE_VERSION}-${CMAKE_C_LIBRARY_ARCHITECTURE}")
+# The installer uses the Debian triplet. The compiler's library architecture
+# can be empty (GCC on Arch) or include a vendor (x86_64-pc-linux-gnu).
+set(CPACK_PACKAGE_FILE_NAME "${CPACK_PACKAGE_NAME}-${CPACK_PACKAGE_VERSION}-${CMAKE_SYSTEM_PROCESSOR}-linux-gnu")
 
 set(CPACK_GENERATOR "DEB")
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+  set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE amd64)
+endif()
+# The OBS PPA's shlibs file has no version floor. Ubuntu's stock OBS 30
+# doesn't export obs_encoder_get_mixer_index, which the release build uses.
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "obs-studio (>= 31)")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 set(CPACK_DEBIAN_PACKAGE_MAINTAINER "${PLUGIN_EMAIL}")
 set(CPACK_DEBIAN_PACKAGE_REPLACES obs-replay-r2)
@@ -38,6 +46,13 @@ set(
   \\.github/
   \\.gitignore
   \\.ccache/
+  \\.amp/
+  \\.deps/
+  web/node_modules/
+  web/dist/
+  web/\\.wrangler/
+  web/\\.dev\\.vars$
+  web/wrangler\\.local\\.jsonc$
   build_.*
   cmake/\\.CMakeBuildNumber
   release/

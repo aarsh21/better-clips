@@ -136,9 +136,6 @@ jobs:
 
       - name: Build Plugin 🧱
         uses: ./.github/actions/build-plugin
-        env: &desktop-oauth
-          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
-          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
         with:
           target: macos-universal
           config: ${{ needs.check-event.outputs.config }}
@@ -158,6 +155,17 @@ jobs:
           notarize: ${{ fromJSON(needs.check-event.outputs.notarize) && fromJSON(steps.codesign.outputs.haveNotarizationUser) }}
           codesignUser: ${{ secrets.MACOS_NOTARIZATION_USERNAME }}
           codesignPass: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}
+
+      - name: Verify macOS installer payload
+        if: fromJSON(needs.check-event.outputs.package)
+        run: |
+          pkgutil --expand-full "release/better-clips-${{ steps.setup.outputs.pluginVersion }}-macos-universal.pkg" "$RUNNER_TEMP/expanded"
+          component="$RUNNER_TEMP/expanded/better-clips.pkg"
+          bundle="$component/Payload/Library/Application Support/obs-studio/plugin-staging/better-clips.plugin"
+          test -x "$component/Scripts/postinstall"
+          test -s "$bundle/Contents/Resources/locale/en-US.ini"
+          lipo "$bundle/Contents/MacOS/better-clips" -verify_arch arm64 x86_64
+          codesign --verify --strict --all-architectures "$bundle"
 
       - name: Upload Artifacts 📡
         uses: actions/upload-artifact@v4
@@ -216,7 +224,6 @@ jobs:
 
       - name: Build Plugin 🧱
         uses: ./.github/actions/build-plugin
-        env: *desktop-oauth
         with:
           target: x86_64
           config: ${{ needs.check-event.outputs.config }}
@@ -227,6 +234,19 @@ jobs:
           target: x86_64
           config: ${{ needs.check-event.outputs.config }}
           package: ${{ fromJSON(needs.check-event.outputs.package) }}
+
+      - name: Test Linux package in a temporary OBS profile
+        if: fromJSON(needs.check-event.outputs.package)
+        run: |
+          HOME="$(mktemp -d)"
+          export HOME
+          export XDG_CONFIG_HOME="$HOME/.config"
+          unset DISPLAY WAYLAND_DISPLAY
+          export OBS_R2_PACKAGE="release/better-clips-${{ steps.setup.outputs.pluginVersion }}-x86_64-linux-gnu.deb"
+          sh install.sh
+          plugin="$XDG_CONFIG_HOME/obs-studio/plugins/better-clips"
+          test -s "$plugin/bin/64bit/better-clips.so"
+          cmp data/locale/en-US.ini "$plugin/data/locale/en-US.ini"
 
       - name: Upload Source Tarball 🗜️
         uses: actions/upload-artifact@v4
@@ -283,7 +303,6 @@ jobs:
 
       - name: Build Plugin 🧱
         uses: ./.github/actions/build-plugin
-        env: *desktop-oauth
         with:
           target: x64
           config: ${{ needs.check-event.outputs.config }}
@@ -294,6 +313,15 @@ jobs:
           target: x64
           config: ${{ needs.check-event.outputs.config }}
           package: ${{ fromJSON(needs.check-event.outputs.package) }}
+
+      - name: Verify Windows installer payload
+        run: |
+          $Zip = "release/better-clips-${{ steps.setup.outputs.pluginVersion }}-windows-x64.zip"
+          $Unpacked = Join-Path $env:RUNNER_TEMP 'expanded'
+          Expand-Archive -LiteralPath $Zip -DestinationPath $Unpacked
+          foreach ($File in 'bin\64bit\better-clips.dll', 'data\locale\en-US.ini') {
+            if (!(Get-Item -LiteralPath "$Unpacked\better-clips\$File").Length) { throw "Empty $File" }
+          }
 
       - name: Upload Artifacts 📡
         uses: actions/upload-artifact@v4

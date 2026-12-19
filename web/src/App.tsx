@@ -2,30 +2,27 @@ import * as React from "react"
 import {
   ArchiveIcon,
   FilmSlateIcon,
-  GearSixIcon,
   MagnifyingGlassIcon,
-  MoonIcon,
-  SunIcon,
+  PlusIcon,
 } from "@phosphor-icons/react"
 import { toast } from "sonner"
 
 import { ClipGrid } from "@/components/clip-grid"
 import { ClipToolbar } from "@/components/clip-toolbar"
-import { Wordmark } from "@/components/brand"
+import { LibraryNav } from "@/components/library-nav"
+import { ObsSteps } from "@/components/setup-guide"
 import type { SettingsTab } from "@/components/settings-dialog"
 import { SignIn } from "@/components/sign-in"
-import { useTheme } from "@/components/theme-provider"
 import { Button } from "@/components/ui/button"
 import { buttonVariants } from "@/components/ui/button-variants"
-import { Kbd } from "@/components/ui/kbd"
 import { Skeleton } from "@/components/ui/skeleton"
-import { YouTubeObsSteps } from "@/components/youtube"
-import { YouTubeConsent } from "@/components/youtube-consent"
+import { UploadsButton } from "@/components/uploads-button"
 import { SignInError, type Clip } from "@/lib/api"
 import { useClips, useNewClipToasts } from "@/lib/clips"
 import { useMe } from "@/lib/settings"
 import {
   byNewest,
+  type LibraryFilter,
   sortsByDay,
   useCategories,
   useGlobalKeys,
@@ -68,6 +65,7 @@ const Home = React.lazy(() =>
 )
 
 const PAGES = { home: Home, faq: Faq, privacy: Privacy, terms: Terms }
+const EditClip = React.lazy(() => import("@/components/edit-clip"))
 
 function usePreload() {
   React.useEffect(() => {
@@ -89,35 +87,14 @@ function usePreload() {
   }, [])
 }
 
-/* Google's consent page lets you untick a permission, and clips refuses a
- * sign-in without all of them. Says how to fix it, unless the message
- * already does. */
-const uncheckedGoogleBox = (error: string) =>
-  /permission/i.test(error) &&
-  /youtube|google/i.test(error) &&
-  !/tick|every/i.test(error)
-
-/* The hosted app's sign-in come back to /?auth_error=…
- * or /?connected=1. Show it once and tidy the address bar. */
+/* Show any sign-in error once, then tidy the address bar. */
 function useAuthFlash() {
   React.useEffect(() => {
     const params = new URLSearchParams(location.search)
     const error = params.get("auth_error")
     const connected = params.has("connected")
 
-    if (error)
-      toast.error(error, {
-        id: "auth",
-        description: uncheckedGoogleBox(error)
-          ? "Sign in again and tick every box on Google's page. Better Clips needs each one to upload, list, rename and delete your clips."
-          : undefined,
-      })
-
-    if (params.get("connected") === "youtube")
-      toast.success("YouTube connected", {
-        id: "auth",
-        description: "Clips you upload from OBS show up here.",
-      })
+    if (error) toast.error(error, { id: "auth" })
 
     if (error || connected)
       history.replaceState(null, "", location.pathname + location.hash)
@@ -139,7 +116,32 @@ export default function App() {
     )
   }
 
+  const edit = new URLSearchParams(location.search).get("edit")
+
+  if (edit)
+    return (
+      <React.Suspense
+        fallback={
+          <p role="status" className="p-8">
+            Opening clip…
+          </p>
+        }
+      >
+        <EditClip id={edit} />
+      </React.Suspense>
+    )
+
   return <Library />
+}
+
+function useLibraryFilter(clips: Clip[] | undefined) {
+  const [chosen, setFilter] = React.useState<LibraryFilter>(null)
+  const categories = useCategories(clips)
+
+  const filter = categories.some((c) => c.name === chosen) ? chosen : null
+  const label = filter === null ? "All clips" : filter || "No category"
+
+  return { categories, filter, setFilter, label }
 }
 
 function Library() {
@@ -148,15 +150,13 @@ function Library() {
   const [settingsOpen, setSettingsOpen] = React.useState(false)
   const [settingsTab, setSettingsTab] = React.useState<SettingsTab>("obs")
   const [sort, setSort] = useSort()
-  const [chosenCategory, setCategory] = React.useState<string | null>(null)
-  const categories = useCategories(clips)
 
-  /* A category with no clips left in this tab shows them all. */
-  const category = categories.some((c) => c.name === chosenCategory)
-    ? chosenCategory
-    : null
+  const [list, setList] = React.useState(
+    () => localStorage.getItem("clips:view") === "list"
+  )
 
-  const visible = useVisibleClips(clips, sort, category)
+  const { categories, filter, setFilter, label } = useLibraryFilter(clips)
+  const visible = useVisibleClips(clips, sort, filter)
   const { clip, openClip } = useOpenClipSync(clips)
   const openSearch = React.useCallback(() => setSearchOpen(true), [])
 
@@ -166,7 +166,7 @@ function Library() {
   )
 
   useNewClipToasts(clips, openClip)
-  useGlobalKeys(!clip && !settingsOpen, openSearch)
+  useGlobalKeys(!clip && !settingsOpen && !searchOpen, openSearch)
   usePreload()
   useAuthFlash()
 
@@ -186,16 +186,57 @@ function Library() {
   }
 
   return (
-    <div className="min-h-svh">
-      <AppHeader
-        clips={clips}
-        onSearch={openSearch}
-        onSettings={openSettings}
-      />
-
-      <main className="mx-auto max-w-[1600px] px-4 pt-6 pb-24 sm:px-8">
+    <div className="min-h-svh [--gutter:clamp(1rem,2.45vw,2.5rem)] lg:pl-56 xl:pl-60">
+      <header className="sticky top-0 z-30 border-b bg-background">
+        <div className="mx-auto flex h-16 max-w-[1800px] items-center gap-1 px-2 sm:h-18 sm:gap-3 sm:px-(--gutter)">
+          <LibraryNav
+            clips={clips}
+            categories={categories}
+            filter={filter}
+            onFilter={setFilter}
+            onSearch={openSearch}
+            onSettings={openSettings}
+          />
+          <h1
+            title={label}
+            className="min-w-0 truncate text-[clamp(1.25rem,1rem+0.65vw,1.8rem)] leading-[1.18] font-[560] tracking-normal"
+          >
+            {label}
+          </h1>
+          {!!visible.length && (
+            <span className="hidden text-base font-medium text-muted-foreground tabular-nums sm:block">
+              {visible.length}
+            </span>
+          )}
+          <div className="ml-auto flex items-center gap-1 sm:gap-2">
+            <Button
+              className="lg:hidden"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Search clips"
+              onClick={openSearch}
+            >
+              <MagnifyingGlassIcon />
+            </Button>
+            <UploadsButton />
+            <a
+              href="/apps/?edit=new"
+              className={buttonVariants({
+                size: "sm",
+                className: "max-sm:h-9 max-sm:px-2",
+              })}
+            >
+              <PlusIcon weight="bold" /> Import video
+            </a>
+          </div>
+        </div>
+      </header>
+      <main className="mx-auto max-w-[1800px] px-(--gutter) pt-4 pb-20 sm:pt-5">
         {notice && (
-          <p role="status" className="mb-6 border bg-card px-4 py-3 text-sm">
+          <p
+            role="status"
+            className="mb-5 rounded-lg border bg-muted px-4 py-3 text-sm"
+          >
             {notice}
           </p>
         )}
@@ -206,13 +247,16 @@ function Library() {
           pending={isPending}
           error={error}
           onOpen={(c) => openClip(c.key)}
+          list={list}
           toolbar={
             <ClipToolbar
-              categories={categories}
-              category={category}
-              onCategory={setCategory}
               sort={sort}
               onSort={setSort}
+              list={list}
+              onLayout={(next) => {
+                setList(next)
+                localStorage.setItem("clips:view", next ? "list" : "grid")
+              }}
             />
           }
           byDay={sortsByDay(sort)}
@@ -249,103 +293,6 @@ function Library() {
   )
 }
 
-function AppHeader({
-  clips,
-  onSearch,
-  onSettings,
-}: {
-  clips: Clip[] | undefined
-  onSearch: () => void
-  onSettings: (tab: SettingsTab) => void
-}) {
-  return (
-    <header className="sticky top-0 z-30 border-b bg-background/80 backdrop-blur-md supports-backdrop-filter:bg-background/65">
-      <div className="mx-auto flex h-16 max-w-[1600px] items-center gap-2 px-4 sm:gap-4 sm:px-8">
-        <a href="/" aria-label="Better Clips home" className="pr-1 sm:pr-3">
-          <Wordmark className="[&>span:last-child]:hidden sm:[&>span:last-child]:inline" />
-        </a>
-
-        <h1 className="flex items-center gap-2 text-sm font-semibold">
-          <FilmSlateIcon />
-          Library{" "}
-          <span className="font-mono text-muted-foreground">
-            {clips?.length}
-          </span>
-        </h1>
-
-        <div className="ml-auto flex items-center gap-2">
-          <SearchButton onClick={onSearch} />
-          <ThemeButton />
-          <ObsButton onClick={onSettings} />
-        </div>
-      </div>
-    </header>
-  )
-}
-
-/* Looks like a search box, but opens the search dialog. */
-function SearchButton({ onClick }: { onClick: () => void }) {
-  return (
-    <>
-      <button
-        type="button"
-        onClick={onClick}
-        className="hidden h-9 w-60 items-center gap-2 border border-input bg-transparent px-3 text-sm text-muted-foreground transition-colors outline-none hover:border-foreground/20 hover:text-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50 md:flex dark:bg-input/30"
-      >
-        <MagnifyingGlassIcon className="size-4" />
-        Search clips
-        <Kbd className="ml-auto">/</Kbd>
-      </button>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Search clips"
-        onClick={onClick}
-        className="md:hidden"
-      >
-        <MagnifyingGlassIcon />
-      </Button>
-    </>
-  )
-}
-
-function ThemeButton() {
-  const { setTheme } = useTheme()
-
-  /* Flips whatever is showing now, including when the theme is "system". */
-  const toggle = () =>
-    setTheme(
-      document.documentElement.classList.contains("dark") ? "light" : "dark"
-    )
-
-  return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label="Switch between light and dark"
-      title="Switch between light and dark"
-      onClick={toggle}
-    >
-      <SunIcon className="hidden dark:block" />
-      <MoonIcon className="dark:hidden" />
-    </Button>
-  )
-}
-
-function ObsButton({ onClick }: { onClick: (tab: SettingsTab) => void }) {
-  return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label="Settings"
-      title="Settings"
-      onClick={() => onClick("youtube")}
-    >
-      <GearSixIcon />
-    </Button>
-  )
-}
-
 function ClipsBody({
   returning,
   clips,
@@ -355,6 +302,7 @@ function ClipsBody({
   onOpen,
   toolbar,
   byDay,
+  list,
 }: {
   clips: Clip[] | undefined
   returning: boolean
@@ -364,8 +312,9 @@ function ClipsBody({
   onOpen: (clip: Clip) => void
   toolbar: React.ReactNode
   byDay: boolean
+  list: boolean
 }) {
-  const { data: account } = useMe()
+  const { data: account, isPending: loadingAccount } = useMe()
 
   if (error && !clips?.length)
     return (
@@ -378,60 +327,46 @@ function ClipsBody({
 
   if (pending || !clips) return <GridSkeleton />
 
-  if (!clips.length && !account) return <GridSkeleton />
-
-  if (!clips.length && !account?.youtube)
-    return (
-      <FirstRunShell intro="Connect your channel to see the clips you upload from OBS.">
-        <YouTubeConsent purpose="connect" className={buttonVariants()}>
-          Connect YouTube
-        </YouTubeConsent>
-      </FirstRunShell>
-    )
-
-  if (!clips.length && !returning) return <YouTubeFirstRun />
+  if (!clips.length && loadingAccount) return <GridSkeleton />
 
   if (visible.length)
     return (
-      <>
-        {toolbar}
-        <ClipGrid clips={visible} byDay={byDay} onOpen={onOpen} />
-      </>
+      <ClipGrid
+        clips={visible}
+        byDay={byDay}
+        onOpen={onOpen}
+        list={list}
+        toolbar={toolbar}
+      />
+    )
+
+  if (returning && account?.devices.length)
+    return (
+      <Empty
+        icon={FilmSlateIcon}
+        title="No clips"
+        body="Save a replay in OBS to add its YouTube link here, or import a video to edit a private copy."
+      />
     )
 
   return (
-    <Empty
-      icon={FilmSlateIcon}
-      title="No clips"
-      body="Save a replay in OBS and it will show up here."
-    />
-  )
-}
-
-/* The empty library's heading: big and condensed, like the homepage. */
-function FirstRunShell({
-  intro,
-  children,
-}: {
-  intro: string
-  children: React.ReactNode
-}) {
-  return (
-    <div className="mx-auto max-w-xl py-14 sm:py-20">
-      <h1 className="font-display text-[clamp(2.75rem,9vw,4.5rem)]">
-        No clips yet
-      </h1>
-      <p className="mt-4 mb-10 text-lg text-muted-foreground">{intro}</p>
-      {children}
+    <div className="mx-auto max-w-md py-8 sm:py-14">
+      <FilmSlateIcon className="mb-4 size-8 text-primary" />
+      <h2 className="text-2xl font-[560]">No clips yet</h2>
+      <p className="mt-2 mb-6 text-[15px] leading-relaxed text-muted-foreground">
+        OBS adds your YouTube replays here. Choose <b>Edit in FilmCraft</b> to
+        make a private copy, or <b>Import video</b> to start with a local file.
+      </p>
+      {account?.devices.length ? (
+        <p className="rounded-lg bg-muted p-4 text-sm leading-relaxed">
+          OBS is paired. Click <b>Start Replay Buffer</b> in OBS, then press{" "}
+          <b>Ctrl + Alt + R</b> to save a replay. OBS requests an unlisted
+          YouTube upload. Anyone with the link can watch an unlisted video.
+        </p>
+      ) : (
+        <ObsSteps />
+      )}
     </div>
-  )
-}
-
-function YouTubeFirstRun() {
-  return (
-    <FirstRunShell intro="Save a replay in OBS. It goes to your channel and shows up here.">
-      <YouTubeObsSteps />
-    </FirstRunShell>
   )
 }
 
@@ -445,10 +380,12 @@ function Empty({
   body: string
 }) {
   return (
-    <div className="flex flex-col items-center py-32 text-center">
-      <Icon weight="duotone" className="mb-5 size-9 text-primary" />
-      <p className="font-display text-4xl">{title}</p>
-      <p className="mt-3 max-w-sm text-muted-foreground">{body}</p>
+    <div className="flex flex-col items-center py-24 text-center" role="status">
+      <Icon className="mb-4 size-8 text-primary" />
+      <h2 className="text-2xl font-[560]">{title}</h2>
+      <p className="mt-2 max-w-sm text-[15px] wrap-anywhere text-muted-foreground">
+        {body}
+      </p>
     </div>
   )
 }
@@ -457,11 +394,12 @@ const SKELETONS = ["a", "b", "c", "d", "e", "f", "g", "h"]
 
 function GridSkeleton() {
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-x-5 gap-y-8 pt-12">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-x-4 gap-y-7 pt-12 xl:gap-x-5">
       {SKELETONS.map((id) => (
-        <div key={id} className="flex flex-col gap-2">
-          <Skeleton className="aspect-video w-full" />
-          <Skeleton className="h-3 w-2/3" />
+        <div key={id} className="flex flex-col gap-2.5">
+          <Skeleton className="aspect-video w-full rounded-lg" />
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-3 w-1/2" />
         </div>
       ))}
     </div>

@@ -153,19 +153,20 @@ export function useSort() {
   return [sort, choose] as const
 }
 
-/* The clips in the current tab, in one category when category isn't null,
- * in the chosen order. */
+/* null means all clips, while the empty string selects uncategorized clips. */
+export type LibraryFilter = string | null
+
 export function useVisibleClips(
   clips: Clip[] | undefined,
   sort: Sort,
-  category: string | null
+  filter: LibraryFilter
 ) {
   return React.useMemo(
     () =>
       (clips ?? [])
-        .filter((c) => category === null || c.category === category)
+        .filter((clip) => filter === null || clip.category === filter)
         .sort(COMPARE[sort]),
-    [clips, sort, category]
+    [clips, sort, filter]
   )
 }
 
@@ -201,6 +202,13 @@ export function useGlobalKeys(enabled: boolean, onSearch: () => void) {
     if (!enabled) return
 
     const onKey = (e: KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [role="menu"]'
+        )
+      )
+        return
       const commandK = e.key === "k" && (e.metaKey || e.ctrlKey)
 
       if (commandK || (e.key === "/" && !isEditableTarget(e.target))) {

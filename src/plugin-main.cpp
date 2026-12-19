@@ -1,6 +1,6 @@
 /*
 Better Clips for OBS
-Keeps a replay buffer, saves clips locally and uploads them to YouTube.
+Keeps a replay buffer, saves MP4s locally and relays unlisted uploads through Better Clips.
 
 
 This program is free software; you can redistribute it and/or modify
@@ -19,7 +19,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "replay.hpp"
 #include "plugin-support.h"
-#include "youtube-credential.hpp"
+#include "library-credential.hpp"
 
 #include <obs-frontend-api.h>
 #include <util/config-file.h>
@@ -28,7 +28,6 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <curl/curl.h>
 
 #include <QApplication>
-#include <QClipboard>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -49,7 +48,7 @@ OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
 namespace {
 
 std::mutex config_mutex;
-YouTubeSettings youtube;
+LibrarySettings library;
 std::string credential_id;
 bool session_only = false, storage_notice_shown = false;
 obs_hotkey_id save_hotkey = OBS_INVALID_HOTKEY_ID;
@@ -89,13 +88,13 @@ void replace_credential(const std::string &token)
 	session_only = false;
 	if (!token.empty()) {
 		auto id = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
-		if (youtube_credential::store(id, token))
+		if (library_credential::store(id, token))
 			credential_id = id;
 		else
 			session_only = true;
 	}
 	if (!old.empty())
-		youtube_credential::remove(old);
+		library_credential::remove(old);
 }
 
 // During migration, backup rotation would copy the plaintext back into .bak.
@@ -127,26 +126,28 @@ bool migrate_config()
 		source.close();
 		const auto doc = QJsonDocument::fromJson(bytes);
 		if (!doc.isObject()) {
-			if (selected && bytes.contains("youtube_refresh_token") && !write_migrated_config(path, active))
+			if (selected && bytes.contains("youtube_") && !write_migrated_config(path, active))
 				return false;
 			continue;
 		}
 		auto obj = doc.object();
-		const auto old = obj.take("youtube_refresh_token");
-		if (!selected) {
-			credential_id = obj.value("youtube_credential_id").toString().toStdString();
-			youtube.refresh_token = old.toString().toStdString();
-			if (!youtube.refresh_token.empty())
-				replace_credential(youtube.refresh_token);
-			else if (!credential_id.empty())
-				youtube.refresh_token = youtube_credential::read(credential_id);
+		// Keep capture preferences, but require fresh consent for a different
+		// destination. Never load the old grant or reuse the old device token.
+		const auto old = obj.value("youtube_credential_id").toString();
+		if (!old.isEmpty())
+			library_credential::remove_legacy(old.toStdString());
+		for (const auto &key : obj.keys()) {
+			if (!key.startsWith("youtube_"))
+				continue;
+			const auto value = obj.take(key);
+			const auto name = key.mid(8);
+			if ((name == "title" || name == "description" || name == "audio_track" || name == "review" ||
+			     name == "made_for_kids") &&
+			    !obj.contains(name))
+				obj.insert(name, value);
 		}
-		if (!old.isUndefined()) {
-			if (old.toString().toStdString() == youtube.refresh_token && !credential_id.empty())
-				obj.insert("youtube_credential_id", QString::fromStdString(credential_id));
-			if (!write_migrated_config(path, obj))
-				return false;
-		}
+		if (obj != doc.object() && !write_migrated_config(path, obj))
+			return false;
 		if (!selected) {
 			if (path != target && (!dir.mkpath(".") || !write_migrated_config(target, obj)))
 				return false;
@@ -163,26 +164,29 @@ void load_config()
 	if (!data)
 		return;
 	obs_data_set_default_bool(data, "start_replay_buffer", true);
-	youtube.start_replay_buffer = obs_data_get_bool(data, "start_replay_buffer");
+	library.start_replay_buffer = obs_data_get_bool(data, "start_replay_buffer");
 	dock_placed = obs_data_get_bool(data, "dock_placed");
-	youtube.route = static_cast<YouTubeRoute>(obs_data_get_int(data, "youtube_route"));
-	youtube.app_url = obs_data_get_string(data, "youtube_app_url");
-	youtube.upload_token = obs_data_get_string(data, "youtube_upload_token");
-	youtube.channel_id = obs_data_get_string(data, "youtube_channel_id");
-	youtube.channel_title = obs_data_get_string(data, "youtube_channel_title");
-	youtube.previously_paired = !youtube.upload_token.empty() ||
-				    obs_data_get_bool(data, "youtube_previously_paired");
-	youtube.previously_direct = !youtube.refresh_token.empty() ||
-				    obs_data_get_bool(data, "youtube_previously_direct");
-	obs_data_set_default_string(data, "youtube_privacy", "unlisted");
-	obs_data_set_default_string(data, "youtube_title", "{game} - {date} {time}");
-	obs_data_set_default_int(data, "youtube_audio_track", 1);
-	youtube.privacy = obs_data_get_string(data, "youtube_privacy");
-	youtube.made_for_kids = obs_data_get_bool(data, "youtube_made_for_kids");
-	youtube.title_template = obs_data_get_string(data, "youtube_title");
-	youtube.description = obs_data_get_string(data, "youtube_description");
-	youtube.review_before_upload = obs_data_get_bool(data, "youtube_review");
-	youtube.audio_track = static_cast<int>(obs_data_get_int(data, "youtube_audio_track"));
+	credential_id = obs_data_get_string(data, "library_credential_id");
+	library.app_url = obs_data_get_string(data, "library_app_url");
+	library.made_for_kids = obs_data_get_bool(data, "made_for_kids");
+	// A pairing granted for private storage cannot authorize an unlisted upload.
+	if (strcmp(obs_data_get_string(data, "obs_destination"), obs_destination) == 0) {
+		if (!credential_id.empty())
+			library.upload_token = library_credential::read(credential_id);
+		library.account_id = obs_data_get_string(data, "library_account_id");
+		library.email = obs_data_get_string(data, "library_email");
+		library.previously_paired = obs_data_get_bool(data, "library_previously_paired");
+		if (library.connected() && obs_data_has_user_value(data, "made_for_kids"))
+			library.upload_consent = obs_data_get_string(data, "upload_consent");
+	} else if (!credential_id.empty()) {
+		replace_credential({});
+	}
+	obs_data_set_default_string(data, "title", library.title_template.c_str());
+	obs_data_set_default_int(data, "audio_track", 1);
+	library.title_template = obs_data_get_string(data, "title");
+	library.description = obs_data_get_string(data, "description");
+	library.review_before_upload = obs_data_get_bool(data, "review");
+	library.audio_track = static_cast<int>(obs_data_get_int(data, "audio_track"));
 
 	obs_data_array_t *hotkey = obs_data_get_array(data, "save_hotkey");
 	obs_hotkey_load(save_hotkey, hotkey);
@@ -191,27 +195,22 @@ void load_config()
 }
 
 /* config_mutex serializes the file transaction and the settings it publishes. */
-bool write_config(const YouTubeSettings &account)
+bool write_config(const LibrarySettings &account)
 {
 	obs_data_t *data = obs_data_create();
-	{
-		const auto &youtube = account;
-		obs_data_set_bool(data, "start_replay_buffer", youtube.start_replay_buffer);
-		obs_data_set_int(data, "youtube_route", static_cast<int>(youtube.route));
-		obs_data_set_string(data, "youtube_credential_id", credential_id.c_str());
-		obs_data_set_string(data, "youtube_app_url", youtube.app_url.c_str());
-		obs_data_set_string(data, "youtube_upload_token", youtube.upload_token.c_str());
-		obs_data_set_string(data, "youtube_channel_id", youtube.channel_id.c_str());
-		obs_data_set_string(data, "youtube_channel_title", youtube.channel_title.c_str());
-		obs_data_set_bool(data, "youtube_previously_paired", youtube.previously_paired);
-		obs_data_set_bool(data, "youtube_previously_direct", youtube.previously_direct);
-		obs_data_set_string(data, "youtube_privacy", youtube.privacy.c_str());
-		obs_data_set_bool(data, "youtube_made_for_kids", youtube.made_for_kids);
-		obs_data_set_string(data, "youtube_title", youtube.title_template.c_str());
-		obs_data_set_string(data, "youtube_description", youtube.description.c_str());
-		obs_data_set_bool(data, "youtube_review", youtube.review_before_upload);
-		obs_data_set_int(data, "youtube_audio_track", youtube.audio_track);
-	}
+	obs_data_set_bool(data, "start_replay_buffer", account.start_replay_buffer);
+	obs_data_set_string(data, "library_credential_id", credential_id.c_str());
+	obs_data_set_string(data, "library_app_url", account.app_url.c_str());
+	obs_data_set_string(data, "library_account_id", account.account_id.c_str());
+	obs_data_set_string(data, "library_email", account.email.c_str());
+	obs_data_set_bool(data, "library_previously_paired", account.previously_paired);
+	obs_data_set_string(data, "obs_destination", obs_destination);
+	obs_data_set_string(data, "upload_consent", account.upload_consent.c_str());
+	obs_data_set_bool(data, "made_for_kids", account.made_for_kids);
+	obs_data_set_string(data, "title", account.title_template.c_str());
+	obs_data_set_string(data, "description", account.description.c_str());
+	obs_data_set_bool(data, "review", account.review_before_upload);
+	obs_data_set_int(data, "audio_track", account.audio_track);
 	obs_data_set_bool(data, "dock_placed", dock_placed);
 	obs_data_array_t *hotkey = obs_hotkey_save(save_hotkey);
 	obs_data_set_array(data, "save_hotkey", hotkey);
@@ -230,7 +229,7 @@ bool write_config(const YouTubeSettings &account)
 void save_config()
 {
 	std::lock_guard<std::mutex> lock(config_mutex);
-	write_config(youtube);
+	write_config(library);
 }
 
 /* Starts our replay buffer on the encoders of OBS's replay buffer. OBS's
@@ -312,7 +311,7 @@ void bind_default_hotkey()
 /* Starts OBS's Replay Buffer, which starts ours, unless that is turned off. */
 void start_obs_replay_buffer()
 {
-	if (!get_youtube_settings().start_replay_buffer || obs_frontend_replay_buffer_active())
+	if (!get_library_settings().start_replay_buffer || obs_frontend_replay_buffer_active())
 		return;
 	obs_output_t *output = obs_frontend_get_replay_buffer_output();
 	if (!output) {
@@ -359,7 +358,7 @@ void on_frontend_event(enum obs_frontend_event event, void *)
 		 * to Controls. After that, OBS remembers where the user keeps it. */
 		if (!dock_placed)
 			place_save_dock();
-		check_youtube_pairing();
+		check_library_pairing();
 		start_obs_replay_buffer();
 		break;
 	case OBS_FRONTEND_EVENT_REPLAY_BUFFER_STARTED:
@@ -375,8 +374,8 @@ void on_frontend_event(enum obs_frontend_event event, void *)
 		update_save_dock();
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
-		stop_youtube_reviews();
-		stop_youtube_disconnect();
+		stop_library_reviews();
+		stop_library_pairing();
 		stop_replay_output();
 		dock_placed = true; /* OBS saves its layout, with the dock, as it exits */
 		save_config();
@@ -414,10 +413,11 @@ bool plugin_disabled()
 
 QString destination_setup_action()
 {
-	auto yt = get_youtube_settings();
-	if (yt.route == YouTubeRoute::Direct ? !youtube_direct_available() || yt.refresh_token.empty()
-					     : yt.app_url.empty() || yt.upload_token.empty())
-		return "Connect YouTube";
+	const auto settings = get_library_settings();
+	if (!settings.connected())
+		return "Connect Better Clips";
+	if (!settings.can_upload())
+		return "Confirm YouTube uploads";
 	return {};
 }
 
@@ -484,50 +484,51 @@ void sync_replay_seconds()
 	obs_log(LOG_INFO, "Replay length set to %d s", seconds);
 }
 
-YouTubeSettings get_youtube_settings()
+LibrarySettings get_library_settings()
 {
 	std::lock_guard<std::mutex> lock(config_mutex);
-	return youtube;
+	return library;
 }
 
-void set_youtube_settings(const YouTubeSettings &settings)
+void set_library_settings(const LibrarySettings &settings)
 {
 	std::lock_guard<std::mutex> lock(config_mutex);
-	if (settings.refresh_token != youtube.refresh_token ||
-	    (settings.route != YouTubeRoute::Direct && !credential_id.empty()))
-		replace_credential(settings.refresh_token);
+	const bool changed = settings.upload_token != library.upload_token;
+	if (changed)
+		replace_credential(settings.upload_token);
 	if (session_only)
 		QMetaObject::invokeMethod(qApp, show_storage_notice, Qt::QueuedConnection);
-	youtube = settings;
-	youtube.previously_paired |= !youtube.upload_token.empty();
-	youtube.previously_direct |= !youtube.refresh_token.empty();
-	if (!write_config(youtube))
-		notify_user(
-			"Better Clips: could not save the YouTube connection. Check your settings folder permissions.");
-	QMetaObject::invokeMethod(qApp, refresh_youtube_account, Qt::QueuedConnection);
+	library = settings;
+	if (changed)
+		library.upload_consent.clear();
+	library.previously_paired |= library.connected();
+	if (!write_config(library))
+		notify_user("Better Clips: could not save the pairing. Check your settings folder permissions.");
+	QMetaObject::invokeMethod(qApp, refresh_library_account, Qt::QueuedConnection);
 }
 
-bool save_settings(const YouTubeSettings &account)
+bool save_settings(LibrarySettings account)
 {
 	std::lock_guard<std::mutex> lock(config_mutex);
+	if (account.connected() && (account.upload_consent.empty() || account.made_for_kids != library.made_for_kids ||
+				    account.review_before_upload != library.review_before_upload ||
+				    account.audio_track != library.audio_track))
+		account.upload_consent = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
 	if (!write_config(account))
 		return false;
-	youtube = account;
+	library = account;
 	startup_notice.clear();
 	return true;
 }
 
-void notify_user(const std::string &message, const std::string &link)
+void notify_user(const std::string &message)
 {
 	QString text = QString::fromStdString(message);
-	QString url = QString::fromStdString(link);
 	QMetaObject::invokeMethod(
 		qApp,
-		[text, url]() {
+		[text]() {
 			if (!ui_alive)
 				return;
-			if (!url.isEmpty())
-				QApplication::clipboard()->setText(url);
 			show_dock_message(text);
 			auto *window = static_cast<QMainWindow *>(obs_frontend_get_main_window());
 			if (!window)
@@ -578,7 +579,7 @@ void obs_module_post_load(void)
 	obs_frontend_add_save_callback(on_frontend_save, nullptr);
 	create_save_dock();
 
-	start_youtube_reviews();
+	start_library_reviews();
 	uploader_start();
 	obs_log(LOG_INFO, "plugin loaded successfully (version %s)", PLUGIN_VERSION);
 }
@@ -588,8 +589,8 @@ void obs_module_unload(void)
 	obs_frontend_remove_event_callback(on_frontend_event, nullptr);
 	if (!initialized)
 		return;
-	stop_youtube_reviews();
-	stop_youtube_disconnect();
+	stop_library_reviews();
+	stop_library_pairing();
 	obs_frontend_remove_save_callback(on_frontend_save, nullptr);
 	stop_replay_output();
 	uploader_stop();

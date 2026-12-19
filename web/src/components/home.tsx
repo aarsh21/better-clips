@@ -1,613 +1,285 @@
 import * as React from "react"
 import {
-  ArrowRightIcon,
-  CheckIcon,
-  CopyIcon,
+  ArrowUpRightIcon,
   DownloadSimpleIcon,
-  KeyboardIcon,
-  LinkIcon,
+  LockSimpleIcon,
+  MonitorPlayIcon,
   MoonIcon,
   ScissorsIcon,
   SunIcon,
-  MonitorPlayIcon,
 } from "@phosphor-icons/react"
 import { cn } from "cn"
-import { toast } from "sonner"
 
+import { Wordmark } from "@/components/brand"
+import { ReplayDemo, SampleLibrary } from "@/components/replay-demo"
+import { SetupGuide } from "@/components/setup-guide"
 import { useTheme } from "@/components/theme-provider"
 import { buttonVariants } from "@/components/ui/button-variants"
 import { APP_PATH } from "@/lib/view"
 
-const REPO = "https://github.com/aarsh21/better-clips"
+const editor = `${APP_PATH}?edit=new`
 
-const INSTALL = {
-  windows: {
-    label: "Windows",
-    shell: "PowerShell",
-    command:
-      "irm https://raw.githubusercontent.com/aarsh21/better-clips/main/install.ps1 | iex",
-  },
-  macos: {
-    label: "macOS",
-    shell: "Terminal",
-    command:
-      "curl -fsSL https://raw.githubusercontent.com/aarsh21/better-clips/main/install.sh | sh",
-  },
-  linux: {
-    label: "Linux",
-    shell: "Terminal",
-    command:
-      "curl -fsSL https://raw.githubusercontent.com/aarsh21/better-clips/main/install.sh | sh",
-  },
-} as const
-
-type Os = keyof typeof INSTALL
-
-const OSES: Os[] = ["windows", "macos", "linux"]
-
-/* Sample clips for the dashboard mock: invented games, with frames made for
- * this page. */
-const SAMPLE_CLIPS = [
-  {
-    id: "a",
-    img: "arena",
-    title: "Clutch 1v3",
-    game: "Neon Bastion",
-    time: "21:14",
-    length: "0:30",
-  },
-  {
-    id: "b",
-    img: "race",
-    title: "Last-lap pass",
-    game: "Overdrive 99",
-    time: "21:02",
-    length: "0:20",
-  },
-  {
-    id: "c",
-    img: "boss",
-    title: "Hollow Choir, no hit",
-    game: "Ashen Vigil",
-    time: "19:48",
-    length: "0:45",
-  },
-  {
-    id: "d",
-    img: "alley",
-    title: "Ace on B site",
-    game: "Sandline",
-    time: "18:30",
-    length: "0:30",
-  },
-  {
-    id: "e",
-    img: "royale",
-    title: "Final circle",
-    game: "Dropzone",
-    time: "17:05",
-    length: "0:25",
-  },
-  {
-    id: "f",
-    img: "stream",
-    title: "Drift line on stream",
-    game: "Night Circuit",
-    time: "16:41",
-    length: "0:40",
-  },
-]
-
-function guessOs(): Os {
-  if (typeof navigator === "undefined") return "windows"
-  const ua = navigator.userAgent
-
-  if (/Mac/.test(ua)) return "macos"
-
-  if (/Linux|X11/.test(ua) && !/Android/.test(ua)) return "linux"
-
-  return "windows"
-}
-
-function Wordmark({ className }: { className?: string }) {
-  return (
-    <span className={cn("flex items-center gap-2", className)}>
-      <span className="size-2.5 bg-primary" aria-hidden />
-      <span className="text-[17px] leading-none font-extrabold tracking-[-0.01em] [font-stretch:78%]">
-        Better Clips
-      </span>
-    </span>
-  )
-}
-
-function ThemeToggle() {
+function Nav() {
   const { setTheme } = useTheme()
 
   return (
-    <button
-      type="button"
-      aria-label="Switch between light and dark"
-      title="Switch between light and dark"
-      onClick={() =>
-        setTheme(
-          document.documentElement.classList.contains("dark") ? "light" : "dark"
-        )
-      }
-      className="grid size-9 place-items-center text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-    >
-      <SunIcon className="hidden size-4 dark:block" />
-      <MoonIcon className="size-4 dark:hidden" />
-    </button>
-  )
-}
-
-function OpenApp({
-  size = "lg",
-  className,
-}: {
-  size?: "lg" | "xl"
-  className?: string
-}) {
-  return (
-    <a
-      href={APP_PATH}
-      className={cn(
-        buttonVariants(),
-        "group h-11 gap-2 px-5 text-sm font-semibold",
-        size === "xl" && "h-14 px-7 text-base",
-        className
-      )}
-    >
-      Open the app
-      <ArrowRightIcon
-        weight="bold"
-        className="transition-transform duration-300 ease-out group-hover:translate-x-0.5"
-      />
-    </a>
-  )
-}
-
-const NAV = [
-  { href: "#install", label: "Install" },
-  { href: "/faq", label: "FAQ" },
-  { href: "/privacy", label: "Privacy policy" },
-]
-
-function Nav() {
-  return (
-    <header className="sticky top-0 z-40 border-b bg-background/85 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-[1320px] items-center gap-6 px-5 sm:px-8">
-        <a href="/" aria-label="Better Clips home">
-          <Wordmark />
-        </a>
-        <nav
-          aria-label="Main"
-          className="hidden items-center gap-6 text-sm md:flex"
-        >
-          {NAV.map(({ href, label }) => (
-            <a
-              key={href}
-              href={href}
-              className="text-muted-foreground transition-colors hover:text-foreground"
-            >
-              {label}
-            </a>
-          ))}
-        </nav>
-        <div className="ml-auto flex items-center gap-2">
-          <ThemeToggle />
-          <a
-            href={APP_PATH}
-            className={cn(buttonVariants(), "h-9 px-4 text-sm font-semibold")}
-          >
-            Open the app
-          </a>
-        </div>
-      </div>
+    <header className="flex min-h-16 flex-wrap items-center gap-1 sm:min-h-20 sm:gap-5">
+      <a href="/" aria-label="Better Clips home" className="mr-auto">
+        <Wordmark />
+      </a>
+      <nav
+        aria-label="Main"
+        className="hidden items-center gap-7 text-[15px] font-medium text-muted-foreground md:flex [&_a]:transition-colors [&_a:hover]:text-foreground"
+      >
+        <a href="#install">Setup guide</a>
+        <a href="#library">Sample library</a>
+        <a href="/faq">FAQ</a>
+      </nav>
+      <button
+        type="button"
+        aria-label="Switch between light and dark"
+        onClick={() =>
+          setTheme(
+            document.documentElement.classList.contains("dark")
+              ? "light"
+              : "dark"
+          )
+        }
+        className={cn(
+          buttonVariants({ variant: "ghost", size: "icon" }),
+          "text-muted-foreground"
+        )}
+      >
+        <SunIcon className="hidden size-5 dark:block" />
+        <MoonIcon className="size-5 dark:hidden" />
+      </button>
+      <a
+        href={APP_PATH}
+        className={cn(
+          buttonVariants({ variant: "outline" }),
+          "text-sm max-sm:px-2.5"
+        )}
+      >
+        Open app <ArrowUpRightIcon />
+      </a>
     </header>
   )
 }
 
-/* The dashboard at work: a replay saved in OBS uploads and lands in the
- * library. Sample data, drawn in the app's own style. */
-function DashboardMock() {
-  const [first, ...rest] = SAMPLE_CLIPS
+function EditingExample() {
+  const [vertical, setVertical] = React.useState(true)
 
   return (
-    <figure className="motion-moment">
-      <div className="relative">
+    <section className="grid items-center gap-8 lg:grid-cols-[1.25fr_1fr] lg:gap-20">
+      <div className="lg:order-last">
+        <h2 className="font-display text-4xl sm:text-5xl">
+          Turn a replay into a Short.
+        </h2>
+        <p className="mt-4 max-w-md text-lg text-pretty text-muted-foreground">
+          Try the crop on this sample. Trim the replay and add text in Quick
+          edit, or open the full FilmCraft timeline. No sign-in needed.
+        </p>
         <div
-          aria-hidden
-          className="overflow-hidden border bg-card shadow-[0_30px_80px_-30px_oklch(0_0_0/45%)]"
+          role="group"
+          aria-label="Sample crop"
+          className="mt-6 flex w-fit gap-1 rounded-xl border bg-muted p-1"
         >
-          <div className="flex h-11 items-center gap-4 border-b px-4">
-            <span className="flex items-center gap-1.5">
-              <span className="size-2 bg-primary" />
-              <span className="text-[13px] font-bold [font-stretch:78%]">
-                Better Clips
-              </span>
-            </span>
-            <span className="relative flex h-11 items-center text-xs font-medium">
-              All{" "}
-              <span className="ml-1 font-mono text-[10px] text-muted-foreground">
-                6
-              </span>
-              <span className="absolute inset-x-0 -bottom-px h-0.5 bg-primary" />
-            </span>
-            <span className="ml-auto hidden h-7 w-40 items-center justify-between border px-2 text-[11px] text-muted-foreground sm:flex">
-              Search clips <kbd className="font-mono text-[10px]">/</kbd>
-            </span>
-          </div>
-          <div className="p-4">
-            <p className="mb-3 flex items-baseline gap-2 text-xs">
-              <span className="font-semibold">Today</span>
-              <span className="font-mono text-[10px] text-muted-foreground">
-                6 clips · on your channel
-              </span>
-            </p>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              <MockCard clip={first} landing />
-              {rest.map((clip) => (
-                <MockCard key={clip.id} clip={clip} />
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <ObsDock />
-        <figcaption className="font-mono text-[10px] text-muted-foreground">
-          Sample library
-        </figcaption>
-      </div>
-    </figure>
-  )
-}
-
-function MockCard({
-  clip,
-  landing = false,
-}: {
-  clip: (typeof SAMPLE_CLIPS)[number]
-  landing?: boolean
-}) {
-  return (
-    <div
-      className={cn(
-        "flex min-w-0 flex-col gap-1.5",
-        landing &&
-          "animate-[clip-land_0.9s_cubic-bezier(0.16,1,0.3,1)_2.6s_both]"
-      )}
-    >
-      <div
-        className={cn(
-          "relative aspect-video overflow-hidden bg-muted",
-          landing && "ring-2 ring-primary ring-offset-2 ring-offset-card"
-        )}
-      >
-        <img
-          src={`/home/${clip.img}.webp`}
-          alt=""
-          width={960}
-          height={540}
-          className="size-full object-cover"
-        />
-        <span className="absolute right-1.5 bottom-1.5 bg-black/75 px-1 font-mono text-[10px] text-white">
-          {clip.length}
-        </span>
-        {landing && (
-          <span className="absolute top-1.5 left-1.5 bg-primary px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-primary-foreground uppercase">
-            New
-          </span>
-        )}
-      </div>
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="truncate text-[12px] font-semibold">{clip.title}</span>
-        <span className="font-mono text-[10px] text-muted-foreground">
-          {clip.time}
-        </span>
-      </div>
-      <span className="-mt-1 truncate text-[10px] text-muted-foreground">
-        {clip.game}
-      </span>
-    </div>
-  )
-}
-
-/* The OBS dock, floating over the library: the save, then the upload. */
-function ObsDock() {
-  return (
-    <div
-      aria-hidden
-      className="border bg-popover p-3.5 shadow-[0_18px_40px_-12px_oklch(0_0_0/50%)] sm:w-[300px] sm:shrink-0"
-    >
-      <div className="mb-2.5 flex items-center justify-between">
-        <span className="text-[11px] font-semibold">Better Clips · OBS</span>
-        <span className="flex items-center gap-1.5 font-mono text-[9px] tracking-wider text-primary uppercase">
-          <span className="size-1.5 animate-[tally_1.6s_ease-in-out_infinite] bg-primary" />
-          Replay buffer
-        </span>
-      </div>
-      <p className="mb-2 font-mono text-[10px] text-muted-foreground">
-        Saved 21-14-07_Neon_Bastion.mp4
-      </p>
-      <div className="h-1 overflow-hidden bg-muted">
-        <div className="h-full origin-left animate-[upload-fill_2.4s_cubic-bezier(0.65,0,0.35,1)_0.3s_both] bg-primary" />
-      </div>
-      <p className="mt-2 flex items-center gap-1.5 text-[11px]">
-        <CheckIcon weight="bold" className="size-3 text-primary" />
-        On YouTube. Link copied.
-      </p>
-    </div>
-  )
-}
-
-function Hero() {
-  return (
-    <section className="relative overflow-hidden bg-stage">
-      <div className="mx-auto grid max-w-[1320px] items-center gap-14 px-5 pt-10 pb-16 sm:px-8 lg:grid-cols-[0.9fr_1.1fr] lg:gap-16 lg:pt-16 lg:pb-20">
-        <div>
-          <h1 className="font-display text-[clamp(3.4rem,11vw,7rem)]">
-            Press a hotkey.
-            <span className="block text-primary">Keep the moment.</span>
-          </h1>
-          <p className="mt-8 max-w-[30rem] text-xl leading-snug text-muted-foreground">
-            Save OBS replays to your YouTube channel, and manage them in one
-            dashboard.
-          </p>
-          <div className="mt-10 flex flex-wrap items-center gap-3">
-            <OpenApp />
-            <a
-              href="#install"
-              className={cn(
-                buttonVariants({ variant: "outline" }),
-                "h-11 px-5 text-sm font-semibold"
-              )}
+          {[false, true].map((tall) => (
+            <button
+              key={String(tall)}
+              type="button"
+              aria-pressed={vertical === tall}
+              onClick={() => setVertical(tall)}
+              className="flex h-10 items-center gap-2 rounded-lg px-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
             >
-              Install the plugin
-            </a>
-          </div>
-        </div>
-        <DashboardMock />
-      </div>
-    </section>
-  )
-}
-
-const STEPS = [
-  { icon: KeyboardIcon, title: "Press the hotkey", note: "Mid-game, in OBS" },
-  {
-    icon: MonitorPlayIcon,
-    title: "It lands on your channel",
-    note: "Link copied",
-  },
-  { icon: LinkIcon, title: "Rename and share", note: "In the dashboard" },
-]
-
-function Steps() {
-  return (
-    <section id="how" className="scroll-mt-16 border-t">
-      <ol className="mx-auto grid max-w-[1320px] gap-px bg-border sm:grid-cols-3">
-        {STEPS.map(({ icon: Icon, title, note }) => (
-          <li
-            key={title}
-            className="flex items-center gap-5 bg-background px-5 py-10 sm:px-8 lg:py-16"
-          >
-            <Icon weight="duotone" className="size-9 shrink-0 text-primary" />
-            <div>
-              <h2 className="text-xl font-bold tracking-[-0.01em] [font-stretch:85%]">
-                {title}
-              </h2>
-              <p className="mt-1 font-mono text-[11px] tracking-wider text-muted-foreground uppercase">
-                {note}
-              </p>
-            </div>
-          </li>
-        ))}
-      </ol>
-    </section>
-  )
-}
-
-const FEATURES = [
-  {
-    icon: MonitorPlayIcon,
-    name: "YouTube",
-    line: "Your channel. Nothing to store.",
-  },
-  {
-    icon: DownloadSimpleIcon,
-    name: "Download",
-    line: "Get the file from YouTube Studio.",
-  },
-  {
-    icon: ScissorsIcon,
-    name: "Editing",
-    line: "Trim in the dashboard.",
-    soon: true,
-  },
-]
-
-function Features() {
-  return (
-    <section className="border-t bg-stage">
-      <div className="mx-auto max-w-[1320px] px-5 py-24 sm:px-8 lg:py-36">
-        <h2 className="font-display text-[clamp(2.6rem,6.5vw,4.5rem)]">
-          Your channel. Your clips.
-        </h2>
-        <div className="mt-14 grid gap-px border bg-border md:grid-cols-3">
-          {FEATURES.map(({ icon: Icon, name, line, soon }) => (
-            <article
-              key={name}
-              className="flex flex-col gap-10 bg-background p-7 lg:p-9"
-            >
-              <Icon weight="duotone" className="size-8 text-primary" />
-              <div>
-                <h3 className="flex items-center gap-3 text-2xl font-bold tracking-[-0.01em] [font-stretch:85%]">
-                  {name}
-                  {soon && (
-                    <span className="border px-1.5 py-0.5 font-mono text-[10px] font-normal tracking-wider text-muted-foreground uppercase [font-stretch:100%]">
-                      Coming soon
-                    </span>
-                  )}
-                </h3>
-                <p className="mt-2 text-muted-foreground">{line}</p>
-              </div>
-            </article>
-          ))}
-        </div>
-      </div>
-    </section>
-  )
-}
-
-function Install() {
-  const [os, setOs] = React.useState<Os>(guessOs)
-  const [copied, setCopied] = React.useState(false)
-  const { command, shell } = INSTALL[os]
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(command)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1600)
-    } catch {
-      toast.error("Couldn't copy. Select the command and copy it instead.")
-    }
-  }
-
-  return (
-    <section id="install" className="scroll-mt-16 border-t">
-      <div className="mx-auto grid max-w-[1320px] items-center gap-12 px-5 py-24 sm:px-8 lg:grid-cols-[0.8fr_1.2fr] lg:py-36">
-        <h2 className="font-display text-[clamp(2.6rem,6.5vw,4.5rem)]">
-          Install in one line
-        </h2>
-        <div className="min-w-0">
-          <div
-            role="tablist"
-            aria-label="Your system"
-            className="flex border-b"
-          >
-            {OSES.map((key) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={os === key}
-                onClick={() => {
-                  setOs(key)
-                  setCopied(false)
-                }}
+              <span
                 className={cn(
-                  "relative px-5 py-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
-                  os === key && "text-foreground"
+                  "rounded-[2px] border-[1.5px]",
+                  tall ? "h-4 w-2.5" : "h-2.5 w-4"
                 )}
-              >
-                {INSTALL[key].label}
-                {os === key && (
-                  <span className="absolute inset-x-0 -bottom-px h-0.5 bg-primary" />
-                )}
-              </button>
-            ))}
-          </div>
-          <div role="tabpanel" className="border border-t-0 bg-card">
-            <div className="flex items-center justify-between border-b px-4 py-2.5">
-              <span className="font-mono text-[11px] text-muted-foreground">
-                {shell}
-              </span>
-              <button
-                type="button"
-                onClick={() => void copy()}
-                className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-              >
-                {copied ? (
-                  <CheckIcon weight="bold" className="size-3.5 text-primary" />
-                ) : (
-                  <CopyIcon className="size-3.5" />
-                )}
-                {copied ? "Copied" : "Copy"}
-              </button>
-            </div>
-            <pre className="overflow-x-auto p-5 font-mono text-[13px] leading-relaxed whitespace-pre">
-              <span className="text-primary select-none">{"> "}</span>
-              {command}
-            </pre>
-          </div>
+              />
+              {tall ? "Shorts · 9:16" : "Wide · 16:9"}
+            </button>
+          ))}
         </div>
+        <a
+          href={editor}
+          className={cn(
+            buttonVariants({ variant: "link" }),
+            "mt-5 px-0 text-base"
+          )}
+        >
+          Open the editor <ArrowUpRightIcon />
+        </a>
+      </div>
+      <div className="relative aspect-video overflow-hidden rounded-2xl">
+        <img
+          src="/home/coast.webp"
+          alt="A blue race car on a palm-lined highway at sunset"
+          className="size-full"
+        />
+        <div
+          className={cn(
+            "absolute inset-y-0 left-1/2 -translate-x-1/2 ring-2 ring-white/90 transition-[width,box-shadow] duration-300 ease-out ring-inset",
+            vertical
+              ? "w-[31.640625%] shadow-[0_0_0_100vw_#08090bba]"
+              : "w-full rounded-2xl"
+          )}
+        />
       </div>
     </section>
   )
 }
 
-const FACTS = [
-  "No extra encoding",
-  "Sign in with Google",
-  "Free and open source",
-]
-
-function Closing() {
+function SavingEdits() {
   return (
-    <section className="border-t bg-stage">
-      <div className="mx-auto flex max-w-[1320px] flex-col items-start gap-10 px-5 py-28 sm:px-8 lg:flex-row lg:items-end lg:justify-between lg:py-40">
-        <h2 className="font-display text-[clamp(3rem,9vw,6.5rem)]">
-          Your next clip
-          <span className="block text-primary">is one key away.</span>
+    <section className="grid gap-8 lg:grid-cols-2 lg:gap-20">
+      <div>
+        <h2 className="font-display text-4xl sm:text-5xl">
+          Save your finished edit.
         </h2>
-        <OpenApp size="xl" />
-      </div>
-      <div className="mx-auto max-w-[1320px] px-5 pb-16 sm:px-8">
-        <p className="flex flex-wrap gap-x-6 gap-y-2 border-t pt-6 font-mono text-[11px] tracking-wider text-muted-foreground uppercase">
-          {FACTS.map((fact) => (
-            <span key={fact}>{fact}</span>
-          ))}
-          <a href="/faq" className="text-foreground hover:text-primary">
-            How it works →
+        <p className="mt-4 max-w-md text-lg text-pretty text-muted-foreground">
+          Better Clips never uploads your edits to YouTube. To publish a cut,
+          upload the finished MP4 yourself in{" "}
+          <a
+            href="https://studio.youtube.com/"
+            className="font-medium text-primary hover:underline"
+          >
+            YouTube Studio
           </a>
+          .
         </p>
       </div>
+      <dl className="grid gap-6 text-pretty">
+        <div>
+          <dt className="flex items-center gap-3 text-xl font-semibold">
+            <LockSimpleIcon className="size-6 text-primary" />
+            Signed in: device and library
+          </dt>
+          <dd className="mt-2 ml-9 text-base/7 text-muted-foreground">
+            Choose “Save to device and library” to download the MP4 and keep a
+            private copy. Only finished edits use library space, up to 512 MiB
+            each and 5 GiB per account.
+          </dd>
+        </div>
+        <div>
+          <dt className="flex items-center gap-3 text-xl font-semibold">
+            <DownloadSimpleIcon className="size-6 text-primary" />
+            Guest: device only
+          </dt>
+          <dd className="mt-2 ml-9 text-base/7 text-muted-foreground">
+            Choose “Save MP4” to download your edit without signing in. Your
+            original stays unchanged.
+          </dd>
+        </div>
+      </dl>
     </section>
   )
 }
 
-function Footer() {
+export function Home() {
+  const [saved, setSaved] = React.useState(false)
+
+  React.useEffect(() => {
+    document.title =
+      "Better Clips · Save OBS replays and edit MP4s in your browser"
+    document.getElementById(location.hash.slice(1))?.scrollIntoView()
+  }, [])
+
   return (
-    <footer className="border-t">
-      <div className="mx-auto flex max-w-[1320px] flex-col gap-6 px-5 py-10 sm:px-8 md:flex-row md:items-center md:justify-between">
+    <div className="mx-auto max-w-[1320px] px-[min(1.25rem,6vw)] wrap-anywhere sm:px-10 lg:px-14 max-[20rem]:[&_a]:whitespace-normal max-[20rem]:[&_button]:whitespace-normal">
+      <Nav />
+      <main>
+        <section className="grid grid-cols-1 items-center gap-6 pt-9 pb-8 sm:pt-14 sm:pb-12 md:grid-cols-[1.2fr_1fr] lg:py-[clamp(1.5rem,30vh-13rem,3.75rem)]">
+          <h1 className="font-display text-[min(14vw,5rem)] leading-[0.96] tracking-[-0.045em] md:text-[clamp(3.65rem,7.2vw,6.25rem)]">
+            Save the last
+            <br />
+            30 seconds<span className="text-primary">.</span>
+          </h1>
+          <div className="max-w-[26rem] md:justify-self-end">
+            <p className="text-[17px] leading-snug text-pretty text-muted-foreground sm:text-xl">
+              One shortcut saves an MP4 on your computer and uploads your OBS
+              replay to YouTube as unlisted. Anyone with the link can watch.
+            </p>
+            <div className="mt-5 flex flex-wrap gap-2.5 sm:mt-6">
+              <a
+                href="#install"
+                className={cn(
+                  buttonVariants({ size: "lg" }),
+                  "text-[15px] motion-safe:hover:scale-[1.025] motion-safe:active:duration-100 max-sm:px-3"
+                )}
+              >
+                <DownloadSimpleIcon weight="bold" /> Set up OBS
+              </a>
+              <a
+                href={editor}
+                className={cn(
+                  buttonVariants({ size: "lg", variant: "outline" }),
+                  "text-[15px] max-sm:px-3"
+                )}
+              >
+                <ScissorsIcon /> Edit a video
+              </a>
+            </div>
+          </div>
+        </section>
+        <ReplayDemo saved={saved} onSave={setSaved} />
+        <div className="my-20 grid grid-cols-1 gap-20 sm:my-28 sm:gap-32">
+          <SetupGuide />
+          <SampleLibrary key={String(saved)} saved={saved} />
+          <EditingExample />
+          <SavingEdits />
+          <section className="grid gap-4 border-y py-10 lg:grid-cols-2 lg:gap-20">
+            <h2 className="font-display text-3xl sm:text-4xl">
+              Can’t find your upload?
+            </h2>
+            <div className="text-base/7 text-muted-foreground">
+              <p>
+                Check the Better Clips panel in OBS, then YouTube Studio. Google
+                may restrict uploads to private. Your MP4 stays on your computer
+                even if the upload fails. Open{" "}
+                <strong className="font-medium text-foreground">
+                  File → Show Recordings
+                </strong>{" "}
+                in OBS to find it.
+              </p>
+              <a
+                className="mt-3 inline-block font-medium text-primary hover:underline"
+                href="/faq"
+              >
+                More help with OBS and your library
+              </a>
+            </div>
+          </section>
+          <section className="flex flex-wrap items-center justify-between gap-6">
+            <div>
+              <h2 className="font-display text-4xl sm:text-5xl">
+                Already have a clip?
+              </h2>
+              <p className="mt-3 text-lg text-muted-foreground">
+                Start with the sample or an MP4 up to 512 MiB. No OBS setup
+                needed.
+              </p>
+            </div>
+            <a href={editor} className={buttonVariants({ size: "lg" })}>
+              <MonitorPlayIcon /> Try the editor
+            </a>
+          </section>
+        </div>
+      </main>
+      <footer className="flex flex-wrap items-center justify-between gap-6 border-t py-10">
         <Wordmark />
         <nav
           aria-label="Footer"
-          className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-muted-foreground [&_a]:transition-colors [&_a:hover]:text-foreground"
+          className="flex flex-wrap gap-x-6 gap-y-3 text-sm text-muted-foreground [&_a]:transition-colors [&_a:hover]:text-foreground"
         >
           <a href={APP_PATH}>Open the app</a>
           <a href="/faq">FAQ</a>
           <a href="/privacy">Privacy policy</a>
           <a href="/terms">Terms</a>
-          <a href={REPO}>GitHub</a>
+          <a href="https://github.com/aarsh21/better-clips">GitHub</a>
         </nav>
-      </div>
-    </footer>
-  )
-}
-
-/* The public homepage of the hosted app. A self-hosted app sends / straight
- * to the dashboard (worker/index.ts). */
-export function Home() {
-  React.useEffect(() => {
-    document.title = "Better Clips: OBS replays to your YouTube channel"
-  }, [])
-
-  return (
-    <div className="min-h-svh">
-      <Nav />
-      <main>
-        <Hero />
-        <Steps />
-        <Features />
-        <Install />
-        <Closing />
-      </main>
-      <Footer />
+      </footer>
     </div>
   )
 }

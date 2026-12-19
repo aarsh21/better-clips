@@ -11,11 +11,12 @@ src/                  the OBS plugin (C++17, libobs, Qt 6, libcurl)
   replay-output.cpp     the in-memory replay buffer, attached to OBS's encoders
   memory-mux.cpp        writes the MP4 in memory (H.264/HEVC/AV1, AAC/Opus)
   uploader.cpp          upload queue and retries
-  youtube-upload.cpp    resumable uploads to YouTube, through the app or directly
+  library-upload.cpp    resumable OBS uploads through the Worker to YouTube
   save-dock.cpp         the Better Clips dock
   settings-dialog.cpp   Tools → Better Clips Settings
 web/                  the clips app (Cloudflare Worker + React), see web/README.md
-  worker/               API routes, account sessions and YouTube OAuth/uploads
+  worker/               sign-in, OBS pairing, YouTube uploads and private R2 edits
+  importer/             optional yt-dlp service for authorized public or unlisted videos
   src/                  the React app
   migrations/           D1 schema for hosted mode
 install.sh, install.ps1 one-line installers
@@ -56,13 +57,28 @@ Before you push:
 cd web
 pnpm install
 cp .dev.vars.example .dev.vars   # see web/README.md for OAuth configuration
-pnpm exec wrangler d1 migrations apply clips-app --local
+pnpm exec wrangler d1 migrations apply clips-app --local -c wrangler.app.jsonc
 pnpm dev
 pnpm check                       # must pass before you open a pull request
 ```
 
 `pnpm check` runs TypeScript, ESLint, Oxlint with the anti-slop rules and
 React Doctor, which has to stay at 100. Format with `pnpm format`.
+
+Use the [local fixtures](web/README.md#local-verification) for upload and editor
+changes. Keep these boundaries intact:
+
+- Web sign-in requests `openid email` only. OBS pairing adds `youtube.upload`.
+  Only paired OBS uploads use the YouTube Data API. Forward chunks to YouTube
+  as unlisted uploads. Keep metadata and encrypted per-device refresh tokens
+  in D1, never original MP4s in R2. The dashboard lists reports from OBS,
+  not a channel sync.
+- The optional importer must not receive Google tokens or sign-in cookies.
+  Only eligible authorized OBS uploads can skip description proof. Import only
+  public or unlisted videos that aren’t made for kids. Keep local MP4 selection
+  available if import fails.
+- Only rendered edits can be saved to private R2 alongside the device download.
+  Check both the signed-in save and guest download. Neither publishes to YouTube.
 
 Changes to the database go in a
 new numbered file in `web/migrations/`; never edit one that has shipped.
@@ -79,6 +95,10 @@ new numbered file in `web/migrations/`; never edit one that has shipped.
 Maintainers release by bumping `version` in `buildspec.json`, committing
 "Release x.y.z" and pushing a tag `x.y.z`. GitHub Actions builds the packages
 and drafts the release.
+
+Leave `VITE_PLUGIN_RELEASE` unset until compatible 0.7.0 packages are public
+for all supported platforms. The setup guide checks for an exact version match
+before offering downloads or installer commands.
 
 ## Code of conduct
 

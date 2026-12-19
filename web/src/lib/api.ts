@@ -1,46 +1,40 @@
-export type Privacy = "private" | "unlisted" | "public"
-
-/* What GET /api/clips returns for a clip on YouTube (hosted app). */
-type ApiYouTubeClip = {
-  /** Our row's ID. */
+type ApiClip = {
   id: string
-  videoId: string
+  videoId: string | null
+  privacy: "private" | "unlisted" | "public" | null
+  madeForKids: 0 | 1 | null
+  autoImport: 0 | 1
+  proof?: string
   title: string
   description: string
-  /** The game or scene. */
   category: string
-  privacy: Privacy
-  pendingPrivacy: Privacy | null
-  /** Google's classification, never the uploader's declaration. */
-  madeForKids: boolean | null
-  pendingTitle: string | null
   recordedAt: string
   uploaded: string
   durationSeconds: number | null
-  thumbnail: string | null
-  status: "uploading" | "processing" | "ready" | "failed" | "missing"
-  /** https://youtu.be/<videoId> */
-  url: string
 }
 
-export type YouTubeClip = Omit<ApiYouTubeClip, "privacy"> & {
-  /** Null until a read confirms the visibility; never use the requested value as a badge. */
-  privacy: Privacy | null
+export type Clip = Omit<ApiClip, "madeForKids" | "autoImport"> & {
+  madeForKids: boolean | null
   key: string
-  /** The day and time it was recorded, in this browser's time zone. */
+  url: string
+  canImport: boolean
   day: string
   time: string
 }
 
-export type Clip = YouTubeClip
+const clipPath = (id: string) => `/api/clips/${encodeURIComponent(id)}`
 
-export function parseYouTubeClip(raw: ApiYouTubeClip): YouTubeClip {
+function parseClip(raw: ApiClip): Clip {
   const recorded = new Date(raw.recordedAt)
 
   return {
     ...raw,
-    privacy: raw.pendingPrivacy === null ? raw.privacy : null,
-    key: `youtube/${raw.id}`,
+    key: `${raw.videoId ? "youtube" : "library"}/${raw.id}`,
+    url: raw.videoId
+      ? `https://youtu.be/${encodeURIComponent(raw.videoId)}`
+      : `${clipPath(raw.id)}/media`,
+    madeForKids: raw.madeForKids === null ? null : raw.madeForKids === 1,
+    canImport: !raw.videoId || raw.autoImport === 1,
     category: raw.category.replace(/[-_]+/g, " ").trim(),
     day: localDay(recorded),
     time: recorded.toTimeString().slice(0, 8),
@@ -48,9 +42,7 @@ export function parseYouTubeClip(raw: ApiYouTubeClip): YouTubeClip {
 }
 
 export const durationOf = (clip: Clip) => clip.durationSeconds ?? 0
-
-export const displayTitle = (c: Clip) =>
-  c.pendingTitle ? `Pending: ${c.pendingTitle}` : c.title
+export const displayTitle = (clip: Clip) => clip.title
 
 /* "Clip 3 · Counter Strike 2", for toasts and confirmations outside the
  * grid, where the category isn't shown next to the title. */
@@ -92,23 +84,16 @@ export function formatDuration(seconds: number) {
 
 export class SignInError extends Error {}
 
-/* Where Google sign-in starts: signing in to clips, or connecting YouTube to
- * an account. Either asks for every permission clips uses, once. */
-export const youtubeConnectUrl = (purpose: "login" | "connect") =>
-  `/api/youtube/connect?purpose=${purpose}`
+export const loginUrl = "/api/library/connect?purpose=login"
 
 export const youtubeStudioUrl = (videoId: string) =>
   `https://studio.youtube.com/video/${encodeURIComponent(videoId)}/edit`
 
 export type Me = {
   email: string
-  youtube: {
-    channelId: string
-    channelTitle: string
-    defaultMadeForKids: boolean
-    devices: { id: string; lastSeen: number | null }[]
-    clipCount: number
-  } | null
+  importsEnabled: boolean
+  devices: { id: string; lastSeen: number | null }[]
+  clipCount: number
 }
 
 /* The account this tab started with (hosted app). If a request answers for
@@ -116,6 +101,7 @@ export type Me = {
  * nothing cached for the old account is shown or used. Every change this
  * tab makes names the account, and the server refuses it for another. */
 let account: string | null = null
+export const currentAccount = () => account
 
 const tabs =
   typeof BroadcastChannel === "undefined"
@@ -151,7 +137,7 @@ function checkAccount(res: Response) {
   }
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+export async function checkedFetch(url: string, init?: RequestInit) {
   const method = init?.method ?? "GET"
   const headers = new Headers(init?.headers)
 
@@ -159,6 +145,12 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { ...init, headers })
 
   checkAccount(res)
+
+  if (
+    method === "PUT" &&
+    (res.status === 308 || res.status === 429 || res.status >= 500)
+  )
+    return res
 
   if (!res.ok) {
     const data = await res.json().catch(() => ({}))
@@ -174,46 +166,74 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     throw new Error(data.error ?? `Request failed (${res.status})`)
   }
 
+  return res
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await checkedFetch(url, init)
+
   // SAFETY: every route is served by worker/index.ts, which returns T on success.
   return (await res.json()) as T
 }
 
-const youtubeClip = (id: string) =>
-  `/api/youtube/clips/${encodeURIComponent(id)}`
+export async function openSource(clip: Clip, signal: AbortSignal) {
+  const response = await checkedFetch(
+    clip.videoId
+      ? `/api/library/import/${encodeURIComponent(clip.id)}`
+      : clip.url,
+    { method: clip.videoId ? "POST" : "GET", redirect: "error", signal }
+  )
+
+  if (!account || response.headers.get("x-clips-account") !== account) {
+    await response.body?.cancel()
+    throw new Error("Your account changed. Reload the library.")
+  }
+
+  return response
+}
+
+const json = (body: Record<string, string | boolean | number>) => ({
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify(body),
+})
 
 export const api = {
   clips: () =>
-    request<{
-      youtube: ApiYouTubeClip[]
-      returning: boolean
-      errors?: { youtube: string }
-    }>("/api/clips").then((d) => ({
-      clips: d.youtube.map(parseYouTubeClip),
-      returning: d.returning,
-      warnings: Object.values(d.errors ?? {}),
-    })),
-  updateYouTube: (
-    id: string,
-    body: { title?: string; description?: string; privacy?: Privacy }
-  ) =>
-    request<{ ok?: boolean }>(youtubeClip(id), {
+    request<{ clips: ApiClip[]; returning: boolean }>("/api/clips").then(
+      ({ clips, returning }) => ({ clips: clips.map(parseClip), returning })
+    ),
+  editorClip: (id: string) => request<ApiClip>(clipPath(id)).then(parseClip),
+  renameClip: (id: string, title: string) =>
+    request<{ ok: true }>(clipPath(id), {
+      ...json({ title }),
       method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
     }),
-  deleteYouTube: (id: string) =>
-    request<{ ok?: boolean }>(youtubeClip(id), { method: "DELETE" }),
-  setYouTubeAudience: (madeForKids: boolean) =>
-    request<{ ok: true }>("/api/youtube/audience", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ madeForKids }),
-    }),
-  disconnectYouTube: () =>
-    request<{ ok?: boolean }>("/api/youtube/disconnect", { method: "POST" }),
+  deleteClip: (id: string) =>
+    request<{ ok: true }>(clipPath(id), { method: "DELETE" }),
+  startImport: (videoId: string) =>
+    request<{ id: string; proof: string }>(
+      "/api/library/import",
+      json({ videoId, permitted: true })
+    ),
+  startEditUpload: (body: {
+    kind: "edit"
+    jobId: string
+    title: string
+    description: string
+    category: string
+    recordedAt: string
+    size: number
+  }) =>
+    request<{ sessionUrl: string; clipId: string }>(
+      "/api/library/upload/start",
+      json(body)
+    ),
+  finishEditUpload: (clipId: string) =>
+    request<{ url: string }>("/api/library/upload/complete", json({ clipId })),
   removeDevice: (id: string) =>
     request<{ unpaired: true }>(
-      `/api/youtube/devices/${encodeURIComponent(id)}`,
+      `/api/library/devices/${encodeURIComponent(id)}`,
       { method: "DELETE" }
     ),
   me: () => request<Me>("/api/me"),

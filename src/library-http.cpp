@@ -1,10 +1,10 @@
-#include "youtube-http.hpp"
+#include "library-http.hpp"
 
 #include <QJsonDocument>
 #include <QObject>
 #include <thread>
 
-namespace youtube_http {
+namespace library_http {
 std::string Reply::diagnostic() const
 {
 	return code == CURLE_OK ? "HTTP " + std::to_string(status) : std::string("curl: ") + curl_easy_strerror(code);
@@ -22,13 +22,10 @@ size_t header(char *data, size_t size, size_t n, void *ctx)
 	auto &reply = *static_cast<Reply *>(ctx);
 	auto line = QByteArray::fromRawData(data, static_cast<qsizetype>(size * n));
 	auto key = line.left(line.indexOf(':'));
-	if (line.startsWith("HTTP/")) {
+	if (line.startsWith("HTTP/"))
 		reply.range.clear();
-		reply.location.clear();
-	} else if (key.compare("Range", Qt::CaseInsensitive) == 0)
+	else if (key.compare("Range", Qt::CaseInsensitive) == 0)
 		reply.range = line.mid(key.size() + 1).trimmed();
-	else if (key.compare("Location", Qt::CaseInsensitive) == 0)
-		reply.location = line.mid(key.size() + 1).trimmed();
 	return size * n;
 }
 
@@ -94,6 +91,16 @@ Reply perform(const Request &request, const std::atomic<bool> &stop)
 		curl_easy_setopt(easy, CURLOPT_WRITEDATA, &body);
 		curl_easy_setopt(easy, CURLOPT_HEADERFUNCTION, header);
 		curl_easy_setopt(easy, CURLOPT_HEADERDATA, &reply);
+		if (request.progress) {
+			curl_easy_setopt(easy, CURLOPT_NOPROGRESS, 0L);
+			curl_easy_setopt(easy, CURLOPT_XFERINFODATA, &request);
+			curl_easy_setopt(
+				easy, CURLOPT_XFERINFOFUNCTION,
+				+[](void *ctx, curl_off_t, curl_off_t, curl_off_t, curl_off_t sent) -> int {
+					static_cast<const Request *>(ctx)->progress(sent);
+					return 0;
+				});
+		}
 		// Bound shutdown latency even when a PUT is waiting for the peer and no bytes move.
 		auto rc = curl_multi_add_handle(multi, easy);
 		int running = 1;
@@ -123,4 +130,4 @@ void send(QObject *owner, Request request, std::function<void(const Reply &)> do
 {
 	new Pending(owner, std::move(request), std::move(done));
 }
-} // namespace youtube_http
+} // namespace library_http

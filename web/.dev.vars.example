@@ -9,4 +9,6 @@ GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 # Optional loopback-only replacements for testing, never needed with Google:
 # GOOGLE_OAUTH=http://127.0.0.1:9393
-# YOUTUBE_API=http://127.0.0.1:9393
+# To open eligible YouTube replays directly, configure the private importer in importer/README.md.
+# YOUTUBE_IMPORT_ORIGIN=
+# YOUTUBE_IMPORT_SECRET=

@@ -12,7 +12,7 @@ C=$R/config/obs-studio; n=bc-$id
 clearproxy='unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy;'
 unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 export NO_PROXY=localhost,127.0.0.1,::1
-ports=8787,9393,9229
+ports=8787,9393,9394,9229
 rule=(! -d 127.0.0.0/8 -p tcp -m multiport --dports "$ports" -m comment --comment "$n" -j REJECT)
 die() { echo "$*" >&2; exit 1; }
 svc() { echo "$1" >>"$R/services"; amp orb service start "$n-$1" --cwd "$PWD" --command "${clearproxy} $2"; }
@@ -32,7 +32,7 @@ start)
   for port in ${ports//,/ }; do [[ -z $(ss -Hlt "sport = :$port") ]] || die "Busy port $port"; done
   umask 077; mkdir -m 700 "$R"; echo "$PWD" >"$R/owner"; mkdir -p "$E" "$R/state" web/.wrangler
   ln -s "$R/state" web/.wrangler/state
-  printf 'CREDS_KEY=%s\nGOOGLE_CLIENT_ID=test-client\nGOOGLE_CLIENT_SECRET=test-secret\nGOOGLE_OAUTH=http://127.0.0.1:9393\nYOUTUBE_API=http://127.0.0.1:9393\n' "$(openssl rand -base64 32)" >"$R/vars"
+  printf 'CREDS_KEY=%s\nGOOGLE_CLIENT_ID=test-client\nGOOGLE_CLIENT_SECRET=test-secret\nGOOGLE_OAUTH=http://127.0.0.1:9393\nYOUTUBE_IMPORT_ORIGIN=http://127.0.0.1:9394\nYOUTUBE_IMPORT_SECRET=%s\n' "$(openssl rand -base64 32)" "$(openssl rand -hex 32)" >"$R/vars"
   ln -s "$R/vars" web/.dev.vars
   # Orbs can forward loopback listeners onto eth0. Scope a temporary rule to these lab ports.
   sudo -n iptables -I INPUT "${rule[@]}"
@@ -69,17 +69,21 @@ doctor)
   xdpyinfo >/dev/null; echo "Google sign-in, migrations and Xvfb ready."
   if pgrep -x obs >/dev/null; then grep -h 'plugin loaded successfully' "$(ls -t "$C"/logs/*.txt | head -1)"; fi ;;
 protocol)
-  # This exercise owns 9393; --serve must not run at the same time.
-  "$0" doctor "$id" >"$E/before-protocol.log"; curl -sS http://localhost:8787/api/me >>"$E/before-protocol.log"
-  python3 web/worker/tests/youtube_local.py >"$E/protocol.log" 2>&1
+  "$0" doctor "$id" >"$E/before-protocol.log"
+  c++ -std=c++17 -fPIC -Isrc -I/usr/include/obs web/worker/tests/upload-probe.cpp src/library-upload.cpp src/library-http.cpp $(pkg-config --cflags --libs Qt6Core libcurl) -lobs -o "$E/probe"
+  export YOUTUBE_IMPORT_SECRET="$(sed -n 's/^YOUTUBE_IMPORT_SECRET=//p' "$R/vars")"
+  CLIPS_UPLOAD_PROBE="$E/probe" python3 web/worker/tests/filmcraft_local.py >"$R/protocol.log" 2>&1
+  mv .amp/in/artifacts/filmcraft "$E/"
   "$S/no-qt-tls.sh" >"$E/no-qt-tls.log" 2>&1
-  svc google "exec env R='$R' python3 -B '$S/interactive-google.py'"; waiturl http://127.0.0.1:9393/ ;;
+  svc google "export YOUTUBE_IMPORT_SECRET=\$(sed -n 's/^YOUTUBE_IMPORT_SECRET=//p' '$R/vars'); exec '$VIRTUAL_ENV/bin/python' -B web/worker/tests/library_local.py '$R/youtube.mp4'"
+  for i in {1..30}; do [[ -n $(ss -Hlt "sport = :9394") ]] && break; sleep .2; done
+  [[ -n $(ss -Hlt "sport = :9394") ]] || die 'Identity or import fixture unavailable' ;;
 obs)
   noobs
   # Keep Qt accessibility on the display's bus even for the no-keyring run.
   a11y=$(gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress | cut -d "'" -f 2)
   bus=$R/bus; [[ ! -e $R/no-keyring ]] || bus=$R/unavailable
-  svc obs "export DBUS_SESSION_BUS_ADDRESS='unix:path=$bus' AT_SPI_BUS_ADDRESS='$a11y' DISPLAY=:97 QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 XDG_CONFIG_HOME='$R/config' LIBGL_ALWAYS_SOFTWARE=1 BC_BROWSER='$BC_BROWSER' BROWSER='$S/xdg-open' PATH='$S':\$PATH YOUTUBE_AUTH_BASE=http://127.0.0.1:9393 YOUTUBE_TOKEN_BASE=http://127.0.0.1:9393 YOUTUBE_API=http://127.0.0.1:9393; exec obs --disable-shutdown-check"
+  svc obs "export DBUS_SESSION_BUS_ADDRESS='unix:path=$bus' AT_SPI_BUS_ADDRESS='$a11y' DISPLAY=:97 QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 XDG_CONFIG_HOME='$R/config' LIBGL_ALWAYS_SOFTWARE=1 BC_BROWSER='$BC_BROWSER' BROWSER='$S/xdg-open' PATH='$S':\$PATH; exec obs --disable-shutdown-check"
   timeout 20 xdotool search --sync --onlyvisible --name '^OBS .*Profile:' >/dev/null
   # The X window exists before Qt registers its controls on the accessibility bus.
   for i in {1..30}; do "$S/obs-ui" --has Settings && break; sleep .2; done
@@ -95,7 +99,7 @@ install)
   # install.sh removes system-wide legacy installs too. Only exercise the run's own per-user copy.
   [[ $(dpkg-query -W -f='${db:Status-Status}' obs-replay-r2 2>/dev/null || :) != installed ]] || die 'System package present'
   for p in /usr /usr/local; do for f in "$p"/lib/*/obs-plugins/obs-replay-r2.so "$p/lib/obs-plugins/obs-replay-r2.so" "$p/share/obs/obs-plugins/obs-replay-r2"; do [[ ! -e $f ]] || die "System plugin present: $f"; done; done
-  cmake --preset ubuntu-x86_64 -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DYOUTUBE_CLIENT_ID=test-client -DYOUTUBE_CLIENT_SECRET=test-secret >"$E/plugin-build.log"
+  cmake --preset ubuntu-x86_64 -DCMAKE_COMPILE_WARNING_AS_ERROR=ON >"$E/plugin-build.log"
   cmake --build build_x86_64 --parallel 2 >>"$E/plugin-build.log"
   cpack --config build_x86_64/CPackConfig.cmake -G DEB >>"$E/plugin-build.log"
   pkg=$(ls -t release/better-clips-*-x86_64-linux-gnu.deb | head -1)

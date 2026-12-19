@@ -2,23 +2,28 @@ import type { Context, Hono } from "hono"
 import { deleteCookie, getCookie, setCookie } from "hono/cookie"
 
 export type HostedEnv = {
-  DB?: D1Database
+  DB: D1Database
+  EDITS: R2Bucket
   CREDS_KEY?: string
-  /* Replacing CREDS_KEY: move the old one to CREDS_KEY_PREVIOUS and add one
-   * to CREDS_KEY_VERSION (1 when unset). Stored secrets are re-encrypted
-   * with the new key the next time they're used. */
-  CREDS_KEY_VERSION?: string
-  CREDS_KEY_PREVIOUS?: string
   GOOGLE_CLIENT_ID?: string
   GOOGLE_CLIENT_SECRET?: string
   GOOGLE_OAUTH?: string
-  YOUTUBE_API?: string
+  YOUTUBE_IMPORT_ORIGIN?: string
+  YOUTUBE_IMPORT_SECRET?: string
 }
 
 export type SignedIn = {
   userId: string
   email: string
+  device?: string
 }
+
+export type Library = { Bindings: HostedEnv; Variables: { who: SignedIn } }
+
+// Validate incoming JSON before binding values to D1 or passing them to a regex.
+export const isText = (value: unknown): value is string =>
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof
+  typeof value === "string"
 
 export const local = (url: string | undefined) =>
   url && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(url)
@@ -48,9 +53,6 @@ export async function sha256(text: string) {
 
 const keyCache = new Map<string, Promise<CryptoKey>>()
 
-export const currentVersion = (env: HostedEnv) =>
-  Number(env.CREDS_KEY_VERSION) || 1
-
 async function deriveKey(base64: string) {
   const raw = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
 
@@ -74,15 +76,10 @@ async function deriveKey(base64: string) {
   )
 }
 
-function keys(env: HostedEnv, version = currentVersion(env)) {
-  const base64 =
-    version === currentVersion(env)
-      ? env.CREDS_KEY
-      : version === currentVersion(env) - 1
-        ? env.CREDS_KEY_PREVIOUS
-        : undefined
+function keys(env: HostedEnv) {
+  const base64 = env.CREDS_KEY
 
-  if (!base64) throw new Error(`No CREDS_KEY for version ${version}`)
+  if (!base64) throw new Error("Sign-in is not configured.")
   let hit = keyCache.get(base64)
 
   if (!hit) {
@@ -105,12 +102,12 @@ export async function encrypt(env: HostedEnv, text: string) {
   return `${b64url(iv)}.${b64url(sealed)}`
 }
 
-export async function decrypt(env: HostedEnv, sealed: string, version: number) {
+export async function decrypt(env: HostedEnv, sealed: string) {
   const [iv, data] = sealed.split(".")
 
   const plain = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: unb64url(iv) },
-    await keys(env, version),
+    await keys(env),
     unb64url(data)
   )
 
@@ -164,8 +161,7 @@ export async function startSession(c: Context, userId: string) {
   })
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- registered on index.ts’s app
-export function hostedRoutes(app: Hono<any>) {
+export function hostedRoutes(app: Hono<Library>) {
   app.post("/api/auth/logout", async (c) => {
     const env: HostedEnv = c.env
     const sid = getCookie(c, SESSION_COOKIE)

@@ -26,3 +26,4 @@ dist-ssr
 .wrangler
 worker-configuration.d.ts
 wrangler.local.jsonc
+/public/filmcraft/

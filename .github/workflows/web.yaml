@@ -3,10 +3,11 @@ run-name: Web app checks for ${{ github.ref_name }} 🌐
 on:
   push:
     branches: [main]
-    paths: ['web/**', '.github/workflows/web.yaml']
+    paths: ['web/**', 'src/library*', 'src/replay.hpp', 'src/uploader.cpp', 'src/tests/upload-recovery.cpp', '.github/workflows/web.yaml']
   pull_request:
-    paths: ['web/**', '.github/workflows/web.yaml']
+    paths: ['web/**', 'src/library*', 'src/replay.hpp', 'src/uploader.cpp', 'src/tests/upload-recovery.cpp', '.github/workflows/web.yaml']
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 concurrency:
@@ -34,3 +35,77 @@ jobs:
         run: pnpm check
       - name: Build
         run: pnpm build
+      - name: Upgrade a populated YouTube library
+        run: python3 worker/tests/migration.py
+      - name: Build and test the YouTube importer offline
+        run: |
+          docker build -t better-clips-importer:test importer
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,size=256m \
+            -v "$PWD/importer/test_importer.py:/app/test_importer.py:ro" \
+            better-clips-importer:test python -B test_importer.py
+      - name: OBS transport, private library and FilmCraft editing
+        timeout-minutes: 10
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+          CLIPS_TEST_ORIGIN: http://localhost:8787
+        run: |
+          set -euo pipefail
+          umask 077
+          lab=$(mktemp -d)
+          stop_worker() {
+            if [[ -n ${worker:-} ]]; then
+              kill -- "-$worker" 2>/dev/null || true
+              wait "$worker" || true
+              unset worker
+            fi
+          }
+          cleanup() {
+            stop_worker
+            rm -rf "$lab"
+          }
+          trap cleanup EXIT
+
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg libobs-dev qt6-base-dev libcurl4-openssl-dev
+          c++ -std=c++17 -fPIC -I../src -I/usr/include/obs ../src/tests/upload-recovery.cpp \
+            ../src/uploader.cpp ../src/library-upload.cpp $(pkg-config --cflags --libs Qt6Core libcurl) -lobs -o "$lab/recovery"
+          "$lab/recovery"
+          c++ -std=c++17 -fPIC -I../src -I/usr/include/obs worker/tests/upload-probe.cpp \
+            ../src/library-upload.cpp ../src/library-http.cpp $(pkg-config --cflags --libs Qt6Core libcurl) -lobs -o "$lab/probe"
+          python3 -m venv "$lab/venv"
+          export PATH="$lab/venv/bin:$PATH"
+          python -m pip install playwright==1.66.1 'yt-dlp[default]==2026.12.12'
+          # Use the runner's Chrome for H.264/AAC support in headless Chromium.
+          ln -s "$(command -v google-chrome)" "$lab/venv/bin/chromium"
+
+          # Keep the test database, bucket and credentials out of the checkout.
+          mkdir "$lab/web"
+          cp -r importer worker migrations wrangler.app.jsonc package.json "$lab/web/"
+          ln -s "$PWD/node_modules" "$PWD/dist" "$lab/web/"
+          cd "$lab/web"
+          export YOUTUBE_IMPORT_SECRET=$(openssl rand -hex 32)
+          cat > .dev.vars <<EOF
+          CREDS_KEY=$(openssl rand -base64 32)
+          GOOGLE_CLIENT_ID=test-client
+          GOOGLE_CLIENT_SECRET=test-secret
+          GOOGLE_OAUTH=http://127.0.0.1:9393
+          YOUTUBE_IMPORT_SECRET=$YOUTUBE_IMPORT_SECRET
+          YOUTUBE_IMPORT_ORIGIN=http://127.0.0.1:9394
+          EOF
+          for transport in protocol native; do
+            echo "Testing $transport with a fresh local database"
+            if [[ $transport == native ]]; then export CLIPS_UPLOAD_PROBE="$lab/probe"; fi
+            node_modules/.bin/wrangler d1 migrations apply clips-app --local -c wrangler.app.jsonc
+            setsid node_modules/.bin/wrangler dev --local -c wrangler.app.jsonc \
+              --ip 127.0.0.1 --port 8787 > "$lab/worker.log" 2>&1 &
+            worker=$!
+            curl -sS --retry 30 --retry-delay 1 --retry-connrefused --max-time 5 \
+              "$CLIPS_TEST_ORIGIN/api/me" | jq -e '.auth == "google"'
+            # Request URLs and assertion payloads can contain temporary credentials.
+            if ! (cd "$lab" && python web/worker/tests/filmcraft_local.py) > "$lab/test.log" 2>&1; then
+              grep -E '^  File ".*/(filmcraft|library)_local.py", line [0-9]+' "$lab/test.log" || true
+              exit 1
+            fi
+            stop_worker
+            mv .wrangler/state "$lab/$transport-state"
+          done

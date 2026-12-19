@@ -13,11 +13,6 @@ include(helpers)
 
 add_library(${CMAKE_PROJECT_NAME} MODULE)
 
-set(YOUTUBE_CLIENT_ID "$ENV{YOUTUBE_CLIENT_ID}" CACHE STRING "Google Desktop OAuth client ID")
-set(YOUTUBE_CLIENT_SECRET "$ENV{YOUTUBE_CLIENT_SECRET}" CACHE STRING "Google Desktop OAuth client secret")
-configure_file(src/youtube-client.hpp.in generated/youtube-client.hpp @ONLY)
-target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-
 find_package(libobs REQUIRED)
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::libobs)
 
@@ -27,7 +22,7 @@ if(ENABLE_FRONTEND_API)
 endif()
 
 if(ENABLE_QT)
-  find_package(Qt6 COMPONENTS Widgets Core Network)
+  find_package(Qt6 REQUIRED COMPONENTS Widgets Core Network)
   target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Qt6::Core Qt6::Widgets Qt6::Network)
   target_compile_options(
     ${CMAKE_PROJECT_NAME}
@@ -41,7 +36,7 @@ endif()
 
 # libcurl uploads clips. The plugin writes MP4s itself (src/memory-mux.cpp)
 # and doesn't link FFmpeg, whose version changes between OBS releases.
-find_package(CURL REQUIRED)
+find_package(CURL 7.66 REQUIRED) # curl_multi_poll
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE CURL::libcurl)
 # curl.h includes windows.h, whose min and max macros break std::min/std::max.
 if(WIN32)
@@ -64,10 +59,10 @@ target_sources(
     src/save-dock.cpp
     src/settings-dialog.cpp
     src/uploader.cpp
-    src/youtube-http.cpp
-    src/youtube-credential.cpp
-    src/youtube-upload.cpp
-    src/youtube-connect.cpp
+    src/library-http.cpp
+    src/library-credential.cpp
+    src/library-upload.cpp
+    src/library-connect.cpp
     src/focused-app.cpp
 )
 

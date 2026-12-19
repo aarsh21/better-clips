@@ -1,4 +1,4 @@
-#include "youtube-credential.hpp"
+#include "library-credential.hpp"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -9,11 +9,11 @@
 #include <libsecret/secret.h>
 #endif
 
-namespace youtube_credential {
+namespace library_credential {
 #if defined(_WIN32)
 static std::string target(const std::string &id)
 {
-	return "Better Clips/YouTube/" + id;
+	return "Better Clips/Library/" + id;
 }
 
 std::string read(const std::string &id)
@@ -44,14 +44,20 @@ void remove(const std::string &id)
 {
 	CredDeleteA(target(id).c_str(), CRED_TYPE_GENERIC, 0);
 }
+
+void remove_legacy(const std::string &id)
+{
+	CredDeleteA(("Better Clips/YouTube/" + id).c_str(), CRED_TYPE_GENERIC, 0);
+}
 #elif defined(__APPLE__)
-static CFMutableDictionaryRef query(const std::string &id)
+static CFMutableDictionaryRef query(const std::string &id, bool legacy = false)
 {
 	auto dict =
 		CFDictionaryCreateMutable(nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 	auto account = CFStringCreateWithCString(nullptr, id.c_str(), kCFStringEncodingUTF8);
 	CFDictionarySetValue(dict, kSecClass, kSecClassGenericPassword);
-	CFDictionarySetValue(dict, kSecAttrService, CFSTR("Better Clips YouTube"));
+	CFDictionarySetValue(dict, kSecAttrService,
+			     legacy ? CFSTR("Better Clips YouTube") : CFSTR("Better Clips Library"));
 	CFDictionarySetValue(dict, kSecAttrAccount, account);
 	CFRelease(account);
 	return dict;
@@ -91,10 +97,17 @@ void remove(const std::string &id)
 	SecItemDelete(dict);
 	CFRelease(dict);
 }
+
+void remove_legacy(const std::string &id)
+{
+	auto dict = query(id, true);
+	SecItemDelete(dict);
+	CFRelease(dict);
+}
 #else
 static const SecretSchema schema = [] {
 	SecretSchema s{};
-	s.name = "me.zabimaru.BetterClips.YouTube";
+	s.name = "me.zabimaru.BetterClips.Library";
 	s.attributes[0] = {"grant", SECRET_SCHEMA_ATTRIBUTE_STRING};
 	return s;
 }();
@@ -109,7 +122,7 @@ std::string read(const std::string &id)
 
 bool store(const std::string &id, const std::string &token)
 {
-	return secret_password_store_sync(&schema, SECRET_COLLECTION_DEFAULT, "Better Clips YouTube", token.c_str(),
+	return secret_password_store_sync(&schema, SECRET_COLLECTION_DEFAULT, "Better Clips Library", token.c_str(),
 					  nullptr, nullptr, "grant", id.c_str(), nullptr);
 }
 
@@ -117,5 +130,12 @@ void remove(const std::string &id)
 {
 	secret_password_clear_sync(&schema, nullptr, nullptr, "grant", id.c_str(), nullptr);
 }
+
+void remove_legacy(const std::string &id)
+{
+	auto legacy = schema;
+	legacy.name = "me.zabimaru.BetterClips.YouTube";
+	secret_password_clear_sync(&legacy, nullptr, nullptr, "grant", id.c_str(), nullptr);
+}
 #endif
-} // namespace youtube_credential
+} // namespace library_credential

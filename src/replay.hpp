@@ -3,7 +3,7 @@
 #include <obs-module.h>
 
 #include <QString>
-#include "youtube.hpp"
+#include "library.hpp"
 
 #include <cstdint>
 #include <atomic>
@@ -34,9 +34,8 @@ void update_save_dock();
 void place_save_dock();
 void show_dock_message(const QString &message);
 
-/* Shows a message in the OBS status bar and, when link is set, copies it to
- * the clipboard. Safe to call from any thread. */
-void notify_user(const std::string &message, const std::string &link = {});
+/* Shows a message in the OBS status bar. Safe to call from any thread. */
+void notify_user(const std::string &message);
 
 /* ---- A saved replay, still in memory (replay-output.cpp, memory-mux.cpp) - */
 
@@ -66,11 +65,11 @@ struct Clip {
 	VideoTrack video;
 	std::vector<AudioTrack> audio;
 	std::vector<encoder_packet> packets; /* referenced, sorted by dts_usec */
-	YouTubeSettings youtube;
-	int youtube_audio_index = -1; /* packet track for the selected mixer, or absent */
+	LibrarySettings library;
+	int audio_index = -1; /* packet track for the selected mixer, or absent */
 	std::string game;
 	time_t recorded_at = 0;
-	std::string save_dir; /* OBS's recording folder, for a clip that can't upload */
+	std::string save_dir; /* OBS's recording folder, for the local copy */
 
 	Clip() = default;
 	Clip(const Clip &) = delete;
@@ -85,21 +84,33 @@ struct Clip {
 /* Writes the clip as an MP4 into memory. Returns false and sets error on failure. */
 bool mux_clip_to_mp4(const Clip &clip, std::vector<uint8_t> &mp4, std::string &error);
 
-/* Kept across retries of ONE clip. A lost reply must never start a second video. */
-struct YouTubeSession {
-	std::string url, clip_id, video_id;
+/* Kept across retries of ONE clip. A lost reply must never start a second upload. */
+struct LibrarySession {
+	std::string url, clip_id;
+	bool uploaded = false;
 	bool permanent_failure = false;
+	std::function<bool()> checkpoint;
+	std::function<void(qint64)> progress;
 };
-bool youtube_upload(const Clip &clip, const YouTubeUpload &details, const std::vector<uint8_t> &mp4,
-		    YouTubeSession &session, std::string &link, std::string &error,
-		    const std::atomic<bool> &stopping = false);
 class QObject;
-void youtube_watch(QObject *owner, const YouTubeSettings &settings, const std::string &clip_id,
-		   const std::string &title);
+bool library_upload(const Clip &clip, const LibraryUpload &details, const std::vector<uint8_t> &mp4,
+		    LibrarySession &session, std::string &editor, std::string &error, const std::atomic<bool> &stopping,
+		    QObject *owner);
 
 void uploader_start();
+void uploader_account_changed();
 void uploader_stop();              /* finishes queued uploads, or saves them to disk */
 void uploader_enqueue(Clip *clip); /* takes ownership */
+
+enum class UploadState { Queued, Uploading, Waiting, Paused, Failed, Removing };
+struct UploadStatus {
+	QString id, title, path, message;
+	UploadState state = UploadState::Queued;
+	qint64 sent = 0, total = 0;
+	bool made_for_kids = false;
+};
+std::vector<UploadStatus> upload_status();
+void control_upload(const QString &id, UploadState action);
 
 /* ---- The output that keeps the replay in memory (replay-output.cpp) ---- */
 
@@ -112,21 +123,14 @@ void replay_request_save(obs_output_t *output);
  * (focused-app.cpp). */
 std::string focused_app_name();
 
-bool youtube_upload(const Clip &clip, const YouTubeUpload &details, const std::vector<uint8_t> &mp4,
-		    YouTubeSession &session, std::string &link, std::string &error, const std::atomic<bool> &stopping,
-		    QObject *owner);
-
-void youtube_watch(QObject *owner, const YouTubeSettings &settings, const std::string &clip_id,
-		   const std::string &title, const std::string &path, std::function<void()> finish);
-
 /* Reserve before accepting a press; enqueue or cancel exactly once. */
 bool uploader_reserve();
 void uploader_cancel_reservation();
 
-bool save_settings(const YouTubeSettings &account);
-void refresh_youtube_account();
+bool save_settings(LibrarySettings account);
+void refresh_library_account();
 QString plugin_startup_notice();
 bool plugin_disabled();
-void record_upload_success();
+void record_upload_success(const std::string &account_id, const std::string &editor);
 QString destination_setup_action();
 void retry_plugin_buffer();

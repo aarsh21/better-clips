@@ -1,22 +1,23 @@
-/* Mux and save a local MP4 before uploading it to YouTube. */
+/* Mux and save a local MP4 before relaying it to YouTube as unlisted. */
 
 #include "replay.hpp"
 #include "plugin-support.h"
+#include "library-credential.hpp"
 
-#include <obs-frontend-api.h>
 #include <util/platform.h>
 #include <QFile>
 #include <QDir>
-#include <QDateTime>
 #include <QJsonObject>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QLockFile>
+#include <QCryptographicHash>
 #include <QUuid>
 #include <QObject>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
-#include <cstdio>
 #include <deque>
 #include <functional>
 #include <iterator>
@@ -28,34 +29,22 @@ namespace {
 
 std::mutex mutex;
 std::condition_variable wake;
-struct Delivery {
-	std::shared_ptr<Clip> clip;
-	std::string path; /* nonempty for an approved, disk-backed review */
-	YouTubeUpload details;
-	qint64 bytes = 0, modified = 0;
-};
-std::deque<Delivery> queue, to_disk;
-size_t buffered_uploads = 0; /* exclude approved jobs: those don't hold MP4s */
-size_t reserved = 0;         /* accepted presses not yet handed off by the encoder */
+std::deque<std::shared_ptr<Clip>> to_disk;
+size_t reserved = 0; /* accepted presses not yet handed off by the encoder */
 std::atomic<bool> stopping{false};
 std::thread worker;
 std::thread disk_worker;
-QObject *processing = nullptr; /* UI-thread owner of processing timers and requests */
+QObject *processing = nullptr; /* UI-thread owner of review and pairing callbacks */
 
-/* Seconds to wait before each retry; the clip only lives in memory, so try
- * for a couple of minutes before giving up. */
 constexpr int RETRY_DELAYS[] = {2, 5, 15, 30, 60};
 
 /* Each waiting clip holds its video in memory, so stop taking new ones when
  * uploads fall this far behind instead of running OBS out of memory. */
-constexpr size_t UPLOAD_SLOTS = 2;
-constexpr size_t DISK_SLOTS = 3;
+constexpr size_t DISK_SLOTS = 5;
 
-std::string format_mb(size_t bytes)
+QString text(const std::string &value)
 {
-	char buf[32];
-	snprintf(buf, sizeof(buf), "%.1f MB", (double)bytes / (1024.0 * 1024.0));
-	return buf;
+	return QString::fromStdString(value);
 }
 
 /* Writes the clip as an MP4 and frees its buffered packets. */
@@ -147,249 +136,425 @@ void keep_on_disk(const Clip &clip, const std::vector<uint8_t> &mp4, const std::
 
 QString receipt_dir()
 {
-	char *dir = obs_module_config_path("processing");
+	char *dir = obs_module_config_path("uploads");
 	auto path = QString::fromUtf8(dir);
 	bfree(dir);
 	return path;
 }
 
-/* Only this plugin's private receipts are read. No bearer tokens on disk here;
- * restart uses the current pairing for the same channel, service and route. */
-void watch_copy(const YouTubeSettings &settings, const QJsonObject &r, const QString &receipt)
+QString digest(const std::vector<uint8_t> &bytes)
 {
-	const QString path = r.value("path").toString();
-	youtube_watch(processing, settings, r.value("clip").toString().toStdString(),
-		      r.value("title").toString().toStdString(), path.toStdString(), [receipt]() {
-			      if (!receipt.isEmpty())
-				      QFile::remove(receipt);
-		      });
+	auto data = QByteArray::fromRawData(reinterpret_cast<const char *>(bytes.data()),
+					    static_cast<qsizetype>(bytes.size()));
+	return QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
 }
 
-void track_copy(const Delivery &job, const std::string &id)
-{
-	const auto &clip = *job.clip;
-	const auto &path = job.path;
-	const QFileInfo file(QString::fromStdString(path));
-	QJsonObject r{{"clip", QString::fromStdString(id)},
-		      {"title", QString::fromStdString(job.details.title)},
-		      {"path", file.absoluteFilePath()},
-		      {"channel", QString::fromStdString(clip.youtube.channel_id)},
-		      {"app", QString::fromStdString(clip.youtube.app_url)},
-		      {"direct", clip.youtube.route == YouTubeRoute::Direct}};
-	const auto dir = receipt_dir();
+/* Only approved clips have a receipt. The upload worker owns session and
+ * retries; mutex protects status, queue membership and the pause flag. */
+struct Delivery {
+	UploadStatus status;
+	QJsonObject metadata;
+	std::string consent; // Guarded by mutex. Only explicit Resume can change this.
 	QString receipt;
-	if (!dir.isEmpty() && QDir().mkpath(dir)) {
-		QSaveFile out(QDir(dir).filePath(QUuid::createUuid().toString(QUuid::WithoutBraces) + ".json"));
-		const auto bytes = QJsonDocument(r).toJson();
-		if (out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size() && out.commit())
-			receipt = out.fileName();
-	}
-	if (receipt.isEmpty())
-		obs_log(LOG_WARNING, "Cannot resume processing check after OBS exits. Local copy: %s", path.c_str());
-	watch_copy(clip.youtube, r, receipt);
-}
+	std::unique_ptr<QLockFile> lock;
+	LibrarySession session;
+	std::atomic<bool> interrupt{false};
+	bool started = false;
+	size_t attempts = 0;
+	std::chrono::steady_clock::time_point retry_at;
 
-void resume_watches()
+	std::string key() const { return "upload-" + status.id.toStdString(); }
+
+	// A separate marker lets Pause survive a concurrent session checkpoint.
+	bool pause() const
+	{
+		QSaveFile marker(receipt + ".pause");
+		if (marker.open(QIODevice::WriteOnly) && marker.commit())
+			return true;
+		notify_user("Better Clips: cannot save pause. Check folder permissions.");
+		return false;
+	}
+
+	bool matches(const LibrarySettings &account) const
+	{
+		return account.can_upload() && metadata.value("accountId") == text(account.account_id) &&
+		       metadata.value("app") == text(account.app_url);
+	}
+
+	bool save()
+	{
+		auto data = metadata;
+		data.insert("started", started);
+		data.insert("clip", text(session.clip_id));
+		data.insert("uploaded", session.uploaded);
+		QSaveFile out(receipt);
+		const auto bytes = QJsonDocument(data).toJson(QJsonDocument::Compact);
+		return out.open(QIODevice::WriteOnly) && out.setPermissions(QFile::ReadOwner | QFile::WriteOwner) &&
+		       out.write(bytes) == bytes.size() && out.commit();
+	}
+
+	bool checkpoint()
+	{
+		// Commit the no-new-session marker before any PUT, even without a keyring.
+		if (!started) {
+			started = true;
+			if (!save()) {
+				started = false;
+				return false;
+			}
+			if (!library_credential::store(key(), session.url))
+				notify_user(
+					"Better Clips: secure storage unavailable. Keep OBS open until this upload finishes.");
+		}
+		return !session.uploaded || save();
+	}
+};
+
+std::vector<std::shared_ptr<Delivery>> jobs;
+
+void add_job(const QString &path, QJsonObject data = {})
 {
-	const auto dir = receipt_dir();
-	if (dir.isEmpty())
+	auto job = std::make_shared<Delivery>();
+	job->receipt = path;
+	job->lock = std::make_unique<QLockFile>(path + ".lock");
+	job->lock->setStaleLockTime(0);
+	if (!job->lock->tryLock()) {
+		if (!data.isEmpty())
+			notify_user("Better Clips: cannot queue upload. Local copy: " +
+				    data.value("path").toString().toStdString());
 		return;
-	const auto settings = get_youtube_settings();
-	const bool direct = settings.route == YouTubeRoute::Direct;
-	for (const auto &file : QDir(dir).entryInfoList({"*.json"}, QDir::Files)) {
-		QFile in(file.absoluteFilePath());
-		if (!in.open(QIODevice::ReadOnly))
-			continue;
-		const auto r = QJsonDocument::fromJson(in.readAll()).object();
-		if (r.value("direct").toBool() == direct &&
-		    r.value("channel").toString().toStdString() == settings.channel_id &&
-		    (direct ? !settings.refresh_token.empty()
-			    : !settings.upload_token.empty() &&
-				      r.value("app").toString().toStdString() == settings.app_url))
-			watch_copy(settings, r, file.absoluteFilePath());
 	}
+	const bool restoring = data.isEmpty();
+	if (restoring) {
+		QFile in(path);
+		if (!in.open(QIODevice::ReadOnly))
+			return;
+		data = QJsonDocument::fromJson(in.readAll()).object();
+		// Never reinterpret private storage jobs or old channel uploads as unlisted uploads.
+		if (data.value("destination") != obs_destination || data.value("accountId").toString().isEmpty() ||
+		    data.value("consent").toString().isEmpty() || !data.value("madeForKids").isBool() ||
+		    !data.value("started").isBool() || !data.value("uploaded").isBool() ||
+		    data.value("sha256").toString().size() != 64 || data.value("bytes").toInteger() <= 0 ||
+		    !QDir::isAbsolutePath(data.value("path").toString()))
+			return;
+		job->started = data.take("started").toBool();
+		job->session.clip_id = data.take("clip").toString().toStdString();
+		job->session.uploaded = data.take("uploaded").toBool();
+		if (job->started == job->session.clip_id.empty() || (!job->started && job->session.uploaded))
+			return;
+	}
+	job->metadata = data;
+	job->consent = data.value("consent").toString().toStdString();
+	auto &status = job->status;
+	status.id = QFileInfo(path).completeBaseName();
+	status.title = data.value("title").toString();
+	status.path = data.value("path").toString();
+	status.total = data.value("bytes").toInteger();
+	status.made_for_kids = data.value("madeForKids").toBool();
+	if (!restoring && !job->save()) {
+		notify_user("Better Clips: cannot save upload queue. Local copy: " + status.path.toStdString());
+		return;
+	}
+	// Re-pairing or changing upload defaults requires explicit Resume.
+	std::lock_guard guard(mutex);
+	const auto current = get_library_settings();
+	if (QFile::exists(path + ".pause") || !job->matches(current) || job->consent != current.upload_consent)
+		status.state = UploadState::Paused;
+	jobs.push_back(job);
+	wake.notify_all();
 }
 
-void upload_clip(Delivery job)
+void prepare(Clip &clip)
 {
-	Clip &clip = *job.clip;
 	std::vector<uint8_t> mp4;
-	std::string error;
-	if (!job.path.empty()) {
-		if (stopping)
-			return; /* Already safe on disk. */
-		QFile in(QString::fromStdString(job.path));
-		if (in.open(QIODevice::ReadOnly) && in.size() == job.bytes &&
-		    QFileInfo(in).lastModified().toMSecsSinceEpoch() == job.modified) {
-			mp4.resize(static_cast<size_t>(job.bytes));
-			if (in.read(reinterpret_cast<char *>(mp4.data()), static_cast<qint64>(mp4.size())) !=
-			    static_cast<qint64>(mp4.size()))
+	if (!build(clip, mp4))
+		return;
+	if (clip.audio_index < 0) {
+		keep_on_disk(clip, mp4, "the selected audio track is not in the Replay Buffer");
+		return;
+	}
+	const auto path = save_to_disk(clip, mp4);
+	if (path.empty()) {
+		notify_user("Better Clips: could not save the clip. Check disk space and permissions.");
+		return;
+	}
+	const auto &account = clip.library;
+	const auto dir = receipt_dir();
+	if (dir.isEmpty() || !QDir().mkpath(dir) || !account.can_upload()) {
+		notify_user("Better Clips: cannot queue upload. Local copy: " + path);
+		return;
+	}
+	QJsonObject data{{"path", QFileInfo(text(path)).absoluteFilePath()},
+			 {"sha256", digest(mp4)},
+			 {"bytes", static_cast<qint64>(mp4.size())},
+			 {"destination", obs_destination},
+			 {"consent", text(account.upload_consent)},
+			 {"accountId", text(account.account_id)},
+			 {"app", text(account.app_url)},
+			 {"game", text(clip.game)},
+			 {"recorded", static_cast<qint64>(clip.recorded_at)}};
+	auto approve = [data, dir](LibraryUpload edits) mutable {
+		data.insert("title", text(edits.title));
+		data.insert("description", text(edits.description));
+		data.insert("madeForKids", edits.made_for_kids);
+		add_job(QDir(dir).filePath(QUuid::createUuid().toString(QUuid::WithoutBraces) + ".json"), data);
+	};
+	LibraryUpload details{library_title(account.title_template, clip.game, clip.recorded_at), account.description,
+			      account.made_for_kids};
+	if (!account.review_before_upload) {
+		approve(details);
+		return;
+	}
+	notify_user("Better Clips: review the upload in OBS. A copy is kept at " + path);
+	QMetaObject::invokeMethod(
+		processing,
+		[details, email = account.email, path, approve] { library_review(details, email, path, approve); },
+		Qt::QueuedConnection);
+}
+
+bool deliver(Delivery &job, std::string &error)
+{
+	const auto &data = job.metadata;
+	auto &session = job.session;
+	session.permanent_failure = true;
+	if (job.started && !session.uploaded && session.url.empty()) {
+		session.url = library_credential::read(job.key());
+		if (session.url.empty()) {
+			error = "Unlock secure storage and retry. No new upload started.";
+			return false;
+		}
+	}
+	std::vector<uint8_t> mp4;
+	if (!session.uploaded) {
+		QFile in(job.status.path);
+		if (in.open(QIODevice::ReadOnly) && in.size() == job.status.total) {
+			mp4.resize(static_cast<size_t>(in.size()));
+			if (in.read(reinterpret_cast<char *>(mp4.data()), job.status.total) != job.status.total)
 				mp4.clear();
 		}
-		if (mp4.empty()) {
-			notify_user("Better Clips: the reviewed file changed or could not be read. Upload skipped: " +
-				    job.path);
-			return;
-		}
-	} else if (!build(clip, mp4))
-		return;
-	if (stopping) {
-		if (job.path.empty())
-			keep_on_disk(clip, mp4, "OBS is closing");
-		return;
-	}
-
-	auto &details = job.details;
-	YouTubeSession session;
-	auto &recovery = job.path;
-	if (recovery.empty()) {
-		if (clip.youtube_audio_index < 0) {
-			keep_on_disk(clip, mp4, "the selected YouTube audio track is not in the Replay Buffer");
-			return;
-		}
-		details = {youtube_title(clip.youtube.title_template, clip.game, clip.recorded_at),
-			   clip.youtube.description, clip.youtube.privacy};
-		recovery = save_to_disk(clip, mp4);
-		if (recovery.empty()) {
-			notify_user(
-				"Better Clips: couldn't save a YouTube recovery copy in the recording or plugin folder. Clip lost; check disk space and permissions.");
-			return;
-		}
-		job.bytes = static_cast<qint64>(mp4.size());
-		job.modified = QFileInfo(QString::fromStdString(recovery)).lastModified().toMSecsSinceEpoch();
-		if (clip.youtube.review_before_upload) {
-			notify_user("Better Clips: review the upload in OBS. A copy is kept at " + recovery);
-			QMetaObject::invokeMethod(
-				processing,
-				[job] {
-					youtube_review(job.details, job.clip->youtube.channel_title, job.path,
-						       [job](YouTubeUpload edits) mutable {
-							       std::lock_guard<std::mutex> lock(mutex);
-							       if (!stopping) {
-								       job.details = std::move(edits);
-								       queue.push_back(std::move(job));
-								       wake.notify_all();
-							       }
-						       });
-				},
-				Qt::QueuedConnection);
-			return;
+		if (mp4.empty() || digest(mp4) != data.value("sha256").toString()) {
+			error = "Local copy missing or changed. Restore the original file and retry.";
+			return false;
 		}
 	}
-	notify_user("Better Clips: uploading " + clip.name + " (" + format_mb(mp4.size()) + ")...");
-
-	for (size_t attempt = 0;; attempt++) {
-		auto upload_start = std::chrono::steady_clock::now();
-		std::string link;
-		if (stopping) {
-			error = "OBS is closing";
-			break;
-		}
-		if (youtube_upload(clip, details, mp4, session, link, error, stopping, processing)) {
-			record_upload_success();
-			auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-					  std::chrono::steady_clock::now() - upload_start)
-					  .count();
-			obs_log(LOG_INFO, "Uploaded %s (%zu bytes) in %lld ms", clip.name.c_str(), mp4.size(),
-				(long long)ms);
-
-			notify_user("Better Clips: uploaded, link copied: " + link + ". Local copy: " + recovery, link);
-			track_copy(job, session.clip_id);
-			return;
-		}
-
-		std::unique_lock<std::mutex> lock(mutex);
-		if (attempt >= std::size(RETRY_DELAYS) || stopping || session.permanent_failure)
-			break;
-		notify_user("Better Clips: upload failed (" + error + "), retrying in " +
-			    std::to_string(RETRY_DELAYS[attempt]) + "s");
-		wake.wait_for(lock, std::chrono::seconds(RETRY_DELAYS[attempt]), [] { return stopping.load(); });
+	Clip clip;
+	clip.library = get_library_settings();
+	if (!job.matches(clip.library) || data.value("consent") != text(clip.library.upload_consent)) {
+		error = "Check your Better Clips account and upload settings, then retry.";
+		return false;
 	}
-
-	notify_user("Better Clips: YouTube upload failed (" + error + "). Local copy: " + recovery);
+	clip.game = data.value("game").toString().toStdString();
+	clip.recorded_at = static_cast<time_t>(data.value("recorded").toInteger());
+	LibraryUpload details{job.status.title.toStdString(), data.value("description").toString().toStdString(),
+			      job.status.made_for_kids};
+	session.checkpoint = [&job] {
+		return job.checkpoint();
+	};
+	session.progress = [&job](qint64 sent) {
+		std::lock_guard guard(mutex);
+		job.status.sent = sent;
+	};
+	std::string editor;
+	if (!library_upload(clip, details, mp4, session, editor, error, job.interrupt, processing))
+		return false;
+	obs_log(LOG_INFO, "Uploaded %s (%lld bytes)", QFileInfo(job.status.path).fileName().toUtf8().constData(),
+		static_cast<long long>(job.status.total));
+	record_upload_success(clip.library.account_id, editor);
+	notify_user("Better Clips: uploaded to YouTube. Check visibility in YouTube Studio. Local copy: " +
+		    job.status.path.toStdString());
+	return true;
 }
 
-void write_clip(Delivery job)
+void run_uploads()
 {
-	Clip &clip = *job.clip;
-	std::vector<uint8_t> mp4;
-	if (build(clip, mp4))
-		keep_on_disk(clip, mp4, "still uploading earlier clips");
-}
-
-/* Handles clips from one queue until OBS closes and the queue is empty. */
-void run(std::deque<Delivery> &clips, void (*handle)(Delivery))
-{
-	for (;;) {
-		Delivery job;
-		{
-			std::unique_lock<std::mutex> lock(mutex);
-			wake.wait(lock, [&] { return stopping || !clips.empty(); });
-			if (clips.empty())
-				return; /* stopping and nothing left */
-			job = std::move(clips.front());
-			clips.pop_front();
-			if (&clips == &queue && job.path.empty())
-				--buffered_uploads;
+	using Clock = std::chrono::steady_clock;
+	std::unique_lock guard(mutex);
+	while (!stopping) {
+		auto next = Clock::time_point::max();
+		std::shared_ptr<Delivery> job;
+		for (const auto &candidate : jobs) {
+			const auto state = candidate->status.state;
+			if (state == UploadState::Queued || state == UploadState::Removing ||
+			    (state == UploadState::Waiting && candidate->retry_at <= Clock::now())) {
+				job = candidate;
+				break;
+			}
+			if (state == UploadState::Waiting)
+				next = std::min(next, candidate->retry_at);
 		}
-		handle(std::move(job));
+		if (!job) {
+			if (next == Clock::time_point::max())
+				wake.wait(guard);
+			else
+				wake.wait_until(guard, next);
+			continue;
+		}
+		auto &status = job->status;
+		bool done = false;
+		std::string error;
+		if (status.state != UploadState::Removing) {
+			// Only this worker can update a receipt, after any interrupted transfer ends.
+			const auto previous = job->metadata.value("consent");
+			if (previous != text(job->consent)) {
+				job->metadata.insert("consent", text(job->consent));
+				if (!job->save()) {
+					job->metadata.insert("consent", previous);
+					status.state = UploadState::Failed;
+					status.message = "Could not save upload approval. Check folder permissions.";
+					continue;
+				}
+			}
+			status.state = UploadState::Uploading;
+			status.message.clear();
+			job->interrupt = false;
+			guard.unlock();
+			done = deliver(*job, error);
+			guard.lock();
+		}
+		if (done || status.state == UploadState::Removing) {
+			if (!QFile::remove(job->receipt) && QFile::exists(job->receipt)) {
+				status.state = UploadState::Failed;
+				status.message = "Could not clear queue entry. Check folder permissions.";
+				continue;
+			}
+			jobs.erase(std::find(jobs.begin(), jobs.end(), job));
+			guard.unlock();
+			QFile::remove(job->receipt + ".pause");
+			if (job->started)
+				library_credential::remove(job->key());
+			guard.lock();
+		} else if (!job->interrupt && !stopping) {
+			status.message = text(error);
+			if (job->session.permanent_failure || job->attempts >= std::size(RETRY_DELAYS)) {
+				status.state = UploadState::Failed;
+				job->pause();
+			} else {
+				status.state = UploadState::Waiting;
+				job->retry_at = Clock::now() + std::chrono::seconds(RETRY_DELAYS[job->attempts++]);
+			}
+		}
 	}
 }
 
 } // namespace
 
+std::vector<UploadStatus> upload_status()
+{
+	const auto account = get_library_settings();
+	std::lock_guard guard(mutex);
+	std::vector<UploadStatus> result;
+	for (const auto &job : jobs) {
+		if (!job->matches(account))
+			continue;
+		auto status = job->status;
+		if (status.state == UploadState::Waiting) {
+			const auto delay = std::chrono::ceil<std::chrono::seconds>(job->retry_at -
+										   std::chrono::steady_clock::now());
+			status.message = QString("Retrying in %1 s · %2")
+						 .arg(std::max<qint64>(0, delay.count()))
+						 .arg(status.message);
+		}
+		result.push_back(status);
+	}
+	return result;
+}
+
+void control_upload(const QString &id, UploadState action)
+{
+	const auto account = get_library_settings();
+	std::lock_guard guard(mutex);
+	for (auto &job : jobs) {
+		if (job->status.id != id || !job->matches(account) || job->status.state == UploadState::Removing)
+			continue;
+		const auto marker = job->receipt + ".pause";
+		if (action == UploadState::Paused || action == UploadState::Removing) {
+			if (!job->pause())
+				return;
+			job->interrupt = true;
+		} else if (action == UploadState::Queued && job->status.state != UploadState::Uploading) {
+			if (QFile::exists(marker) && !QFile::remove(marker))
+				return;
+			job->consent = account.upload_consent;
+			job->attempts = 0;
+		} else
+			return;
+		job->status.state = action;
+		job->status.message.clear();
+		wake.notify_all();
+		return;
+	}
+}
+
+void uploader_account_changed()
+{
+	const auto account = get_library_settings();
+	std::lock_guard guard(mutex);
+	for (auto &job : jobs) {
+		if ((!job->matches(account) || job->consent != account.upload_consent) &&
+		    job->status.state != UploadState::Removing && job->status.state != UploadState::Paused) {
+			job->interrupt = true;
+			job->status.state = UploadState::Paused;
+			job->pause();
+		}
+	}
+}
+
 void uploader_start()
 {
 	processing = new QObject;
-	resume_watches();
 	stopping = false;
-	worker = std::thread(run, std::ref(queue), upload_clip);
-	disk_worker = std::thread(run, std::ref(to_disk), write_clip);
+	const auto dir = receipt_dir();
+	if (!dir.isEmpty()) {
+		for (const auto &file :
+		     QDir(dir).entryInfoList({"*.json"}, QDir::Files | QDir::NoSymLinks, QDir::Time | QDir::Reversed))
+			if (!QUuid(file.completeBaseName()).isNull())
+				add_job(file.absoluteFilePath());
+	}
+	worker = std::thread(run_uploads);
+	disk_worker = std::thread([] {
+		std::unique_lock guard(mutex);
+		for (;;) {
+			wake.wait(guard, [] { return stopping || !to_disk.empty(); });
+			if (to_disk.empty())
+				return;
+			auto clip = std::move(to_disk.front());
+			to_disk.pop_front();
+			guard.unlock();
+			prepare(*clip);
+			guard.lock();
+		}
+	});
 }
 
 void uploader_stop()
 {
 	{
-		std::lock_guard<std::mutex> lock(mutex);
+		std::lock_guard guard(mutex);
 		stopping = true;
-		if (!queue.empty())
-			obs_log(LOG_INFO, "Saving %zu queued upload(s) to disk before exit", queue.size());
+		for (auto &job : jobs)
+			job->interrupt = true;
 	}
 	wake.notify_all();
-	if (worker.joinable())
-		worker.join();
-	if (disk_worker.joinable())
-		disk_worker.join();
-	/* No uploader can queue another watch. Destroy pending timers and requests. */
+	worker.join();
+	disk_worker.join();
+	jobs.clear();
 	delete processing;
 	processing = nullptr;
 }
 
 void uploader_enqueue(Clip *clip)
 {
-	{
-		std::lock_guard<std::mutex> lock(mutex);
-		--reserved;
-		if (buffered_uploads < UPLOAD_SLOTS) {
-			obs_log(LOG_INFO, "Saved replay %s from memory (%zu packets)", clip->name.c_str(),
-				clip->packets.size());
-			queue.push_back({std::shared_ptr<Clip>(clip), {}, {}});
-			++buffered_uploads;
-		} else {
-			/* Uploads are stuck behind a slow or broken connection: write
-			 * this one to disk now rather than hold it in memory. */
-			obs_log(LOG_WARNING, "%zu clips are still waiting to upload; saving %s to disk", queue.size(),
-				clip->name.c_str());
-			to_disk.push_back({std::shared_ptr<Clip>(clip), {}, {}});
-		}
-	}
+	obs_log(LOG_INFO, "Saved replay %s from memory (%zu packets)", clip->name.c_str(), clip->packets.size());
+	std::lock_guard guard(mutex);
+	--reserved;
+	to_disk.emplace_back(clip);
 	wake.notify_all();
 }
 
 bool uploader_reserve()
 {
-	std::lock_guard<std::mutex> lock(mutex);
-	if (stopping || buffered_uploads + to_disk.size() + reserved >= UPLOAD_SLOTS + DISK_SLOTS)
+	std::lock_guard guard(mutex);
+	if (stopping || to_disk.size() + reserved >= DISK_SLOTS)
 		return false;
 	++reserved;
 	return true;
@@ -397,6 +562,6 @@ bool uploader_reserve()
 
 void uploader_cancel_reservation()
 {
-	std::lock_guard<std::mutex> lock(mutex);
+	std::lock_guard guard(mutex);
 	--reserved;
 }

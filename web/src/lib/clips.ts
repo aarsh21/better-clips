@@ -4,41 +4,30 @@ import { toast } from "sonner"
 import { api, longTitle, type Clip } from "@/lib/api"
 import { useClipTime } from "@/lib/clock"
 
-const KEY = ["clips"]
+export const CLIPS_KEY = ["clips"]
 
 type Library = Awaited<ReturnType<typeof api.clips>>
 
 export function updateClips(qc: QueryClient, edit: (clips: Clip[]) => Clip[]) {
   qc.setQueryData<Library>(
-    KEY,
+    CLIPS_KEY,
     (data) => data && { ...data, clips: edit(data.clips) }
   )
 }
 
 export function useClips() {
   const query = useQuery({
-    queryKey: KEY,
+    queryKey: CLIPS_KEY,
     queryFn: api.clips,
     /* New clips from OBS show up on their own. */
-    refetchInterval: (query) =>
-      query.state.data?.clips.some(
-        (c) => c.status === "processing" || c.pendingTitle || c.pendingPrivacy
-      )
-        ? 5_000
-        : 30_000,
+    refetchInterval: 30_000,
     refetchIntervalInBackground: false,
     staleTime: 5_000,
   })
 
-  const warnings = query.data?.warnings.join(" ")
-
-  const error =
-    query.error ??
-    (!query.data?.clips.length && warnings ? new Error(warnings) : null)
-
   const notice =
-    query.data?.clips.length && (query.error || warnings)
-      ? `${query.error ? "Could not refresh the library." : warnings} Showing the last available clips.`
+    query.data?.clips.length && query.error
+      ? "Could not refresh the library. Showing the last available clips."
       : null
 
   return {
@@ -46,7 +35,7 @@ export function useClips() {
     returning: query.data?.returning,
     notice,
     isPending: query.isPending,
-    error,
+    error: query.error,
   }
 }
 

@@ -22,29 +22,32 @@ export function Segmented<T extends string | number | null>({
     <div
       role="radiogroup"
       aria-labelledby={labelledBy}
-      className="flex w-full border bg-muted/30"
+      className="flex w-full rounded-xl border bg-muted/70 p-1"
     >
       {options.map((option) => {
         const checked = option.value === value
         const Icon = option.icon
 
         return (
-          <button
+          <label
             key={String(option.value)}
-            type="button"
-            role="radio"
-            aria-checked={checked}
             title={option.title}
-            onClick={() => onChange(option.value)}
             className={cn(
-              "flex h-8 flex-1 items-center justify-center gap-1.5 border-r text-xs text-muted-foreground tabular-nums transition-colors last:border-r-0 hover:text-foreground focus-visible:relative focus-visible:z-10 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+              "relative flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg text-[13px] font-medium text-muted-foreground tabular-nums transition-[color,background-color,box-shadow] hover:text-foreground has-focus-visible:ring-2 has-focus-visible:ring-ring",
               checked &&
-                "bg-background font-medium text-foreground shadow-[inset_0_-2px_0_var(--primary)]"
+                "bg-popover text-foreground shadow-sm ring-1 ring-foreground/10"
             )}
           >
+            <input
+              type="radio"
+              className="sr-only"
+              name={labelledBy}
+              checked={checked}
+              onChange={() => onChange(option.value)}
+            />
             {Icon && <Icon className="size-3.5" />}
             {option.label}
-          </button>
+          </label>
         )
       })}
     </div>

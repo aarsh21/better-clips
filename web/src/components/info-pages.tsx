@@ -1,5 +1,4 @@
-import type * as React from "react"
-import { cn } from "cn"
+import * as React from "react"
 
 import { Wordmark } from "@/components/brand"
 import { buttonVariants } from "@/components/ui/button-variants"
@@ -7,6 +6,7 @@ import { APP_PATH } from "@/lib/view"
 
 const REPO = "https://github.com/aarsh21/better-clips"
 const ISSUES = `${REPO}/issues`
+const STUDIO = "https://studio.youtube.com/"
 const GOOGLE_PERMISSIONS = "https://myaccount.google.com/permissions"
 const YOUTUBE_TERMS = "https://www.youtube.com/t/terms"
 const GOOGLE_PRIVACY = "https://policies.google.com/privacy"
@@ -22,15 +22,18 @@ function Link({ href, children }: { href: string; children: React.ReactNode }) {
     <a
       href={href}
       {...(external && { target: "_blank", rel: "noreferrer" })}
-      className="text-foreground underline underline-offset-4 hover:text-primary"
+      className="font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-4 transition-colors hover:text-primary hover:decoration-current"
     >
       {children}
     </a>
   )
 }
 
-/* The FAQ and the privacy policy: readable signed out, with the way back
- * to the library. */
+type SectionProps = { title: string; children: React.ReactNode }
+
+const sectionId = (title: string) => title.toLowerCase().replaceAll(" ", "-")
+
+/* Public help and policies, with links to each section and back to the app. */
 function InfoShell({
   current,
   title,
@@ -40,7 +43,7 @@ function InfoShell({
   current: "/faq" | "/privacy" | "/terms"
   title: string
   intro: React.ReactNode
-  children: React.ReactNode
+  children: React.ReactElement<SectionProps>[]
 }) {
   const pages = [
     { href: "/faq", label: "FAQ" },
@@ -48,26 +51,28 @@ function InfoShell({
     { href: "/terms", label: "Terms" },
   ]
 
+  React.useEffect(() => {
+    document.title = `${title} · Better Clips`
+    document.getElementById(location.hash.slice(1))?.scrollIntoView()
+  }, [title])
+
   return (
     <div className="min-h-svh">
-      <header className="sticky top-0 z-30 border-b bg-background/85 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-[1320px] items-center gap-6 px-5 sm:px-8">
+      <header className="top-0 z-30 border-b bg-background/95 sm:sticky">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-5 px-5 pt-4 sm:h-16 sm:gap-x-7 sm:px-8 sm:pt-0">
           <a href="/" aria-label="Better Clips home">
             <Wordmark />
           </a>
           <nav
             aria-label="Pages"
-            className="flex items-center gap-4 text-sm sm:gap-5"
+            className="ml-auto flex items-center gap-6 text-sm font-medium max-sm:order-last max-sm:mt-2 max-sm:w-full"
           >
             {pages.map(({ href, label }) => (
               <a
                 key={href}
                 href={href}
                 aria-current={href === current ? "page" : undefined}
-                className={cn(
-                  "text-muted-foreground transition-colors hover:text-foreground",
-                  href === current && "text-foreground"
-                )}
+                className="-mb-px flex h-11 items-center border-b-2 border-transparent text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:text-foreground sm:h-16"
               >
                 {label}
               </a>
@@ -75,44 +80,66 @@ function InfoShell({
           </nav>
           <a
             href={APP_PATH}
-            className={cn(
-              buttonVariants(),
-              "ml-auto hidden h-9 px-4 text-sm sm:inline-flex"
-            )}
+            className={buttonVariants({
+              variant: "outline",
+              size: "sm",
+              className: "max-sm:ml-auto",
+            })}
           >
             Open the app
           </a>
         </div>
       </header>
-      <main className="mx-auto max-w-[1320px] px-5 pt-16 pb-28 sm:px-8 lg:pt-24">
-        <div className="grid gap-x-16 lg:grid-cols-[minmax(0,1fr)_minmax(0,42rem)]">
-          <div>
-            <h1 className="font-display text-[clamp(3rem,9vw,5.5rem)] lg:sticky lg:top-28">
-              {title}
-            </h1>
+      <main className="mx-auto grid max-w-3xl gap-y-8 px-5 pt-9 pb-16 wrap-anywhere sm:px-8 sm:pt-16 lg:max-w-5xl lg:grid-cols-[minmax(0,1fr)_13rem] lg:gap-x-20 lg:gap-y-12">
+        <div>
+          <h1 className="font-display text-4xl sm:text-[44px]">{title}</h1>
+          <div className="mt-4 text-base/7 text-pretty text-muted-foreground [&_p+p]:mt-3 [&_p+p]:text-sm">
+            {intro}
           </div>
-          <div>
-            <div className="mt-8 mb-14 text-lg leading-relaxed text-muted-foreground lg:mt-0 [&_p+p]:mt-2 [&_p+p]:text-sm">
-              {intro}
-            </div>
-            <div className="flex flex-col gap-16">{children}</div>
+        </div>
+        <nav
+          aria-label="On this page"
+          className="self-start text-sm lg:sticky lg:top-28 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:pt-2"
+        >
+          <p className="mb-2 font-semibold">On this page</p>
+          <div className="flex flex-wrap gap-x-5 lg:flex-col">
+            {children.map(({ props: { title: section } }) => (
+              <a
+                key={section}
+                href={`${current}#${sectionId(section)}`}
+                className="py-1.5 text-muted-foreground transition-colors hover:text-foreground max-lg:underline max-lg:decoration-muted-foreground/50 max-lg:underline-offset-4"
+              >
+                {section}
+              </a>
+            ))}
           </div>
+        </nav>
+        <div className="flex flex-col gap-12 sm:gap-14">
+          {children}
+          <footer className="flex flex-wrap items-center justify-between gap-3 border-t pt-6 text-sm">
+            <a
+              className="font-medium underline-offset-4 hover:underline"
+              href="/#install"
+            >
+              Install the plugin
+            </a>
+            <a href={APP_PATH} className={buttonVariants({ size: "sm" })}>
+              Open the app
+            </a>
+          </footer>
         </div>
       </main>
     </div>
   )
 }
 
-function Section({
-  title,
-  children,
-}: {
-  title: string
-  children: React.ReactNode
-}) {
+function Section({ title, children }: SectionProps) {
   return (
-    <section className="flex flex-col gap-8">
-      <h2 className="border-b pb-3 font-mono text-[11px] tracking-wider text-primary uppercase">
+    <section
+      id={sectionId(title)}
+      className="flex scroll-mt-6 flex-col gap-6 sm:scroll-mt-24"
+    >
+      <h2 className="border-b pb-3 text-2xl font-semibold tracking-tight">
         {title}
       </h2>
       {children}
@@ -123,11 +150,9 @@ function Section({
 /* One question and its answer. */
 function Q({ q, children }: { q: string; children: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-3">
-      <h3 className="text-xl font-bold tracking-[-0.01em] [font-stretch:85%]">
-        {q}
-      </h3>
-      <div className="flex flex-col gap-3 leading-relaxed text-muted-foreground [&_b]:font-medium [&_b]:text-foreground [&_li]:pl-1 [&_ul]:flex [&_ul]:list-disc [&_ul]:flex-col [&_ul]:gap-1.5 [&_ul]:pl-4">
+    <div className="flex flex-col gap-2">
+      <h3 className="text-[17px]/6 font-semibold tracking-[-0.015em]">{q}</h3>
+      <div className="flex flex-col gap-3 text-[15px]/6.5 text-pretty text-muted-foreground sm:text-base/7 [&_b]:font-medium [&_b]:text-foreground [&_li]:pl-1 [&_li]:marker:text-muted-foreground/70 [&_ul]:flex [&_ul]:list-disc [&_ul]:flex-col [&_ul]:gap-2 [&_ul]:pl-5">
         {children}
       </div>
     </div>
@@ -141,166 +166,136 @@ export function Faq() {
       title="Questions"
       intro={
         <>
-          How the Better Clips app and its plugin for OBS handle your clips. See
-          also the <Link href="/privacy">privacy policy</Link>.
+          New to Better Clips? Follow the{" "}
+          <Link href="/#install">setup guide</Link> to save your first replay in
+          OBS. For details about your data, read the{" "}
+          <Link href="/privacy">privacy policy</Link>.
         </>
       }
     >
+      <Section title="Getting started">
+        <Q q="Do I need a YouTube channel?">
+          <p>
+            Only for OBS uploads. Signing in on the web uses your Google account
+            ID and email address. It doesn’t give Better Clips access to your
+            channel. You can also{" "}
+            <Link href={`${APP_PATH}?edit=new`}>edit a sample or MP4</Link> as a
+            guest.
+          </p>
+        </Q>
+        <Q q="How do I connect OBS?">
+          <p>
+            Open <b>Tools → Better Clips Settings</b> in OBS and start pairing.
+            Choose the Google account for your YouTube channel in the browser.
+            Pairing asks for one extra permission, <b>youtube.upload</b>, so
+            Better Clips can upload replays for this device. It doesn’t use that
+            permission to publish edits or sync your channel.
+          </p>
+          <p>
+            Return to OBS, check the audience for your replays and click
+            <b> Save</b>. If you’re upgrading from an older plugin, pair again
+            on each computer.
+          </p>
+        </Q>
+        <Q q="How do I stop uploads?">
+          <p>
+            In <b>Tools → Better Clips Settings</b>, choose{" "}
+            <b>Unpair this OBS</b>. If you don’t have the computer, open{" "}
+            <b>Settings → Account</b> in the web app and remove the device. To
+            revoke Better Clips’ access across devices, visit{" "}
+            <Link href={GOOGLE_PERMISSIONS}>your Google Account</Link>. Signing
+            out of the website alone doesn’t unpair OBS.
+          </p>
+        </Q>
+      </Section>
+
       <Section title="Where clips go">
-        <Q q="Where are my clips stored?">
+        <Q q="Where can I find a replay?">
           <p>
-            OBS keeps an MP4 in your recording folder and uploads it to your
-            channel. In <b>Tools → Better Clips Settings</b>, choose how to
-            connect:
-          </p>
-          <ul>
-            <li>
-              <b>YouTube, through the Better Clips app</b>: clips go to your
-              YouTube channel. The app starts each upload, and OBS sends the
-              video straight to YouTube, so the file never passes through the
-              app. The app keeps a library entry for each clip, so you can
-              watch, rename, share and delete it here.
-            </li>
-            <li>
-              <b>YouTube, directly</b>: OBS signs in to Google itself and
-              uploads straight to your channel. The Better Clips app isn&apos;t
-              involved, so these clips aren&apos;t in its library. Find them in
-              YouTube Studio.
-            </li>
-          </ul>
-        </Q>
-        <Q q="What happens if an upload fails?">
-          <p>
-            OBS tries again a few times over about two minutes. If it still
-            can&apos;t upload, or the error won&apos;t go away by retrying, it
-            saves the clip to OBS&apos;s recording folder (
-            <b>Settings → Output → Recording Path</b>) and says where in
-            OBS&apos;s status bar. A clip that&apos;s still uploading when OBS
-            closes is saved there too.
+            In OBS, choose <b>File → Show Recordings</b> to find the MP4 on your
+            computer. The upload goes to YouTube. Sign in to{" "}
+            <Link href={APP_PATH}>your dashboard</Link> with the same Google
+            account to find the link. Better Clips lists uploads reported by
+            OBS, not every video on your channel.
           </p>
         </Q>
-      </Section>
-
-      <Section title="Google and YouTube">
-        <Q q="Which Google permissions does Better Clips ask for, and why?">
+        <Q q="Who can watch my OBS replays?">
           <p>
-            When connecting YouTube through the app, Google asks for all
-            permissions together:
-          </p>
-          <ul>
-            <li>
-              <b>Your email address and Google account ID</b>, to sign you in.
-            </li>
-            <li>
-              <b>See, edit and permanently delete your YouTube videos</b>, to
-              find your channel, upload your replays and show them in your
-              library. Only videos uploaded by Better Clips can be renamed, have
-              their visibility changed or be deleted through the app.
-            </li>
-          </ul>
-          <p>
-            Google&apos;s page lets you untick boxes, but Better Clips needs all
-            of them. If one is unticked, signing in fails: sign in again and
-            tick every box.
+            Better Clips requests <b>unlisted</b> on YouTube. Anyone with the
+            link can watch and share it. Google may restrict the video to
+            private instead. Check the actual visibility in{" "}
+            <Link href={STUDIO}>YouTube Studio</Link> before sharing.
           </p>
           <p>
-            In direct mode, OBS asks only to upload videos and to view your
-            YouTube account so it can show the channel and check processing. It
-            doesn&apos;t ask for your email or Google account ID. (Version 0.4.0
-            also asked for those, but never used them.)
+            For a local recording without an upload, use OBS’s own
+            <b> Save Replay</b> action instead of the Better Clips shortcut.
           </p>
         </Q>
-        <Q q="Does OBS hold my Google token?">
-          <ul>
-            <li>
-              <b>Through the Better Clips app: no.</b> Google&apos;s token stays
-              in the app, encrypted. OBS gets its own upload token, which only
-              works with the app.
-            </li>
-            <li>
-              <b>Directly: yes.</b> OBS saves the token in your operating
-              system&apos;s secure storage and sends it only to Google. If
-              secure storage is unavailable, the token stays in memory and you
-              need to sign in again after restarting OBS.
-            </li>
-          </ul>
-        </Q>
-        <Q q="How do I disconnect or remove access?">
-          <ul>
-            <li>
-              <b>In this app</b>: <b>Settings → YouTube → Disconnect YouTube</b>
-              . Better Clips gives up its access at Google and forgets the
-              token.
-            </li>
-            <li>
-              <b>In OBS</b>: on the YouTube page of{" "}
-              <b>Tools → Better Clips Settings</b>,<b> Unpair this OBS</b>{" "}
-              disconnects only this device. Use
-              <b> Remove channel from app…</b> to disconnect the hosted channel
-              everywhere. In direct mode, <b>Disconnect</b> revokes the Google
-              grant and clears the connection on this computer.
-            </li>
-            <li>
-              <b>Any time</b>: remove the app in{" "}
-              <Link href={GOOGLE_PERMISSIONS}>
-                myaccount.google.com/permissions
-              </Link>
-              .
-            </li>
-          </ul>
-        </Q>
-        <Q q="What happens to my clips when I disconnect?">
+        <Q q="What if the upload fails?">
           <p>
-            Removing a hosted channel removes its library entries. Unpairing one
-            device does not. Revoking the Google grant can disconnect both
-            routes for the same account. Your videos stay on YouTube. For full
-            account deletion, see the{" "}
-            <Link href="/privacy">privacy policy</Link>.
+            Your MP4 stays on your computer. Check the Better Clips panel in OBS
+            for the upload status. If the connection dropped, check YouTube
+            Studio before retrying to avoid uploading the same replay twice.
+          </p>
+        </Q>
+        <Q q="How much space do I have?">
+          <p>
+            The private library holds finished edits up to{" "}
+            <b>512 MiB per file</b> and <b>5 GiB per account</b>. Saves in
+            progress count toward the limit. OBS replays and other YouTube links
+            don’t use this space.
           </p>
         </Q>
       </Section>
 
-      <Section title="Clips on YouTube">
-        <Q q="What's the difference between Unlisted, Private and Public?">
-          <ul>
-            <li>
-              <b>Unlisted</b>: anyone with the link can watch it, but it
-              doesn&apos;t show on your channel or in search. OBS uses this
-              unless you choose another.
-            </li>
-            <li>
-              <b>Private</b>: only you can watch it.
-            </li>
-            <li>
-              <b>Public</b>: anyone can find and watch it.
-            </li>
-          </ul>
-        </Q>
-        <Q q="Can I download or edit a clip?">
+      <Section title="Editing and publishing">
+        <Q q="Can I try the editor without installing OBS?">
           <p>
-            Download opens your video in YouTube Studio, where you can download
-            your own upload. OBS also keeps the original MP4. Clip editing in
-            Better Clips is coming soon.
+            Yes. <Link href={`${APP_PATH}?edit=new`}>Open the editor</Link> and
+            choose <b>Try the sample video</b> or select an MP4 up to 512 MiB.
+            Use Quick edit to trim the replay, crop it for a phone or add text.
+            For more control, open the full FilmCraft timeline.
           </p>
         </Q>
-        <Q q="Does deleting a clip here delete it from YouTube?">
+        <Q q="How do I edit an OBS replay?">
           <p>
-            Yes. Deleting a YouTube clip here deletes the video from your
-            channel for good, and YouTube can&apos;t bring it back.
+            Choose <b>Edit in FilmCraft</b> on your dashboard. Where the
+            optional importer is enabled, it can try to load an authorized
+            public or unlisted OBS upload that isn’t made for kids. You don’t
+            need to grant folder access or put a code in the description for
+            these uploads.
+          </p>
+          <p>
+            If the replay can’t load, select your local MP4. The importer can’t
+            access private videos, and even eligible videos may be unavailable.
+            You don’t need to change your video’s visibility.
           </p>
         </Q>
-        <Q q="Why doesn't a new clip play right away?">
+        <Q q="What happens when I save an edit?">
           <p>
-            YouTube processes each video after it&apos;s uploaded, usually for a
-            few minutes. The clip shows <b>Processing on YouTube</b> until it
-            can play.
+            Choose <b>Export MP4</b>. When signed in, choose{" "}
+            <b>Save to device and library</b> to download the rendered edit and
+            save a private copy in one step. Guests can only use <b>Save MP4</b>{" "}
+            to download the file. To publish an edit, upload the MP4 yourself in{" "}
+            <Link href={STUDIO}>YouTube Studio</Link>.
           </p>
         </Q>
-        <Q q="Which audio goes to YouTube?">
+        <Q q="Can I change or delete a YouTube video here?">
           <p>
-            One audio track: the one chosen under <b>Audio track</b> on the
-            YouTube page of the OBS settings, Track 1 unless you change it. Pick
-            one without voice chat.
+            No. Changes in Better Clips affect only your dashboard. Older
+            uploads appear as archived links. Manage the original in{" "}
+            <Link href={STUDIO}>YouTube Studio</Link>. Changes there don’t sync
+            back to Better Clips, so a link may stop working.
+          </p>
+        </Q>
+        <Q q="What about other YouTube links?">
+          <p>
+            If import is available, sign in and confirm you have permission to
+            download and edit your public or unlisted upload and that it isn’t
+            made for kids. In YouTube Studio, paste the code from Better Clips
+            on its own line in the description. Save and return to verify. You
+            can remove the code after importing. The code proves control, not
+            permission to download.
           </p>
         </Q>
       </Section>
@@ -308,8 +303,9 @@ export function Faq() {
       <Section title="Help">
         <Q q="Where do I report a problem?">
           <p>
-            Open an issue on <Link href={ISSUES}>GitHub</Link>. Your OBS log (
-            <b>Help → Log Files</b>) helps.
+            Open an issue on <Link href={ISSUES}>GitHub</Link>. If you include
+            an OBS log from <b>Help → Log Files</b>, remove personal details,
+            links, codes and tokens before posting.
           </p>
         </Q>
       </Section>
@@ -330,83 +326,97 @@ export function Privacy() {
             storage run in your own Cloudflare account. Questions? Read the{" "}
             <Link href="/faq">FAQ</Link>.
           </p>
-          <p className="mt-2">Last updated 26 November 2026.</p>
+          <p className="mt-2">Last updated 19 December 2026.</p>
         </>
       }
     >
       <Section title="What Better Clips stores">
         <Q q="Your account">
-          <ul>
-            <li>
-              Your email address and the ID of the Google account you sign in
-              with.
-            </li>
-            <li>
-              With YouTube: your channel&apos;s ID and name, and Google&apos;s
-              refresh token, encrypted at rest when you upload through this app.
-              In direct mode, OBS uses your operating system&apos;s secure
-              storage, or keeps the token only in memory for this session.
-            </li>
-          </ul>
-        </Q>
-        <Q q="Your clips on YouTube">
           <p>
-            For each clip OBS uploads through Better Clips: its YouTube video
-            ID, title, description, visibility, game or scene, when it was
-            recorded, its length, audience, thumbnail and processing status.
+            Web sign-in requests only your Google account ID and email address (
+            <b>openid email</b>) to identify you and open your dashboard. We use
+            cookies to complete sign-in and keep you signed in.
+          </p>
+        </Q>
+        <Q q="OBS pairing">
+          <p>
+            Only when you pair OBS do we also request permission to upload
+            videos to YouTube (<b>youtube.upload</b>). This lets the paired
+            device send replays even when your browser is closed. We store an
+            encrypted Google refresh token for each paired device in Cloudflare
+            D1. OBS receives a Better Clips device token, not your Google token.
+            We store a hash of the device token and the time it last connected.
+          </p>
+        </Q>
+        <Q q="OBS uploads and dashboard links">
+          <p>
+            OBS keeps the MP4 and upload queue on your computer. Our Cloudflare
+            Worker forwards the video in chunks to YouTube, along with details
+            such as its title, description and audience. We request unlisted
+            visibility, so anyone with the link can watch. Google may restrict
+            the upload to private. We don’t store the original MP4 in R2.
+          </p>
+          <p>
+            D1 stores account, device and upload records, including clip details
+            and YouTube video and channel IDs. We use these to show OBS uploads
+            and archived links on your dashboard. We don’t sync your channel.
+          </p>
+        </Q>
+        <Q q="Your edits">
+          <p>
+            Quick edit and FilmCraft run in your browser. Selecting a local MP4
+            doesn’t upload it. When you save a rendered edit while signed in,
+            the app downloads the MP4 and uploads a private copy to Cloudflare
+            R2. Only rendered edits go into this storage. Guests save on their
+            device only. Neither action publishes to YouTube.
+          </p>
+          <p>
+            Your browser can store drafts, preferences and edits waiting to
+            upload. Clearing site data removes these local records, not your
+            downloads or edits already saved in your private library.
           </p>
         </Q>
       </Section>
 
-      <Section title="How Better Clips uses YouTube data">
-        <Q q="What Better Clips does">
-          <ul>
-            <li>Uploads the clips you save in OBS to your channel.</li>
-            <li>
-              Lists, renames, changes the visibility of and deletes only the
-              videos Better Clips uploaded, and changes them only when you ask.
-            </li>
-            <li>Nothing else on your YouTube account.</li>
-          </ul>
-        </Q>
-        <Q q="Sharing">
+      <Section title="Google and YouTube">
+        <Q q="Google data and YouTube API Services">
           <p>
-            Cloudflare runs the hosted app and stores its account and library
-            records. Google receives the channel requests, video files and
-            metadata needed for the YouTube features you choose. OBS sends the
-            video file directly to YouTube on both YouTube routes. Better Clips
-            does not sell Google data or use it for ads. Its use and transfer of
-            information received from Google APIs adheres to the{" "}
+            Better Clips uses the YouTube Data API only for OBS uploads. Google
+            handles the videos and associated data under the{" "}
+            <Link href={GOOGLE_PRIVACY}>Google Privacy Policy</Link>. The{" "}
+            <Link href={YOUTUBE_TERMS}>YouTube Terms of Service</Link> apply.
+          </p>
+          <p>
+            Better Clips does not sell Google data or use it for ads. We use and
+            transfer information from Google APIs in accordance with the{" "}
             <Link href={USER_DATA_POLICY}>
               Google API Services User Data Policy
             </Link>
             , including the Limited Use requirements.
           </p>
         </Q>
-        <Q q="YouTube API Services">
+        <Q q="Optional imports">
           <p>
-            Better Clips uses YouTube API Services. Using its YouTube features
-            means you agree to{" "}
-            <Link href={YOUTUBE_TERMS}>YouTube&apos;s Terms of Service</Link>,
-            and Google handles your data as described in the{" "}
-            <Link href={GOOGLE_PRIVACY}>Google Privacy Policy</Link>.
+            If enabled, choosing <b>Edit in FilmCraft</b> on an eligible OBS
+            upload sends the video and channel IDs to a separate importer. It
+            uses yt-dlp to try to load a permitted public or unlisted video that
+            isn’t made for kids. It doesn’t use your Google credentials, sign-in
+            cookies or private videos. It doesn’t need access to your recording
+            folder.
+          </p>
+          <p>
+            For other YouTube links we store the video ID and a one-hour code
+            linked to your account. We send both to the importer to check the
+            video description. Anyone who sees the description can see that
+            code. You can remove it after importing.
           </p>
         </Q>
-        <Q q="Direct mode in OBS">
+        <Q q="Visiting YouTube">
           <p>
-            When OBS uploads to YouTube directly, it keeps Google&apos;s token
-            on your computer and sends it only to Google. It never reaches
-            Better Clips&apos; servers.
-          </p>
-        </Q>
-        <Q q="Cookies and playback">
-          <p>
-            We use cookies to complete sign-in and keep you signed in. Your
-            browser remembers preferences such as your theme. When a YouTube
-            thumbnail or player loads, Google receives information such as your
-            IP address and site origin. Opening a clip can start playback.
-            Google may use cookies, collect playback information and show ads
-            under its own policy.
+            If you follow a YouTube link or upload your own MP4 in YouTube
+            Studio, you interact directly with Google. See the{" "}
+            <Link href={GOOGLE_PRIVACY}>Google Privacy Policy</Link> for how
+            Google handles your data.
           </p>
         </Q>
       </Section>
@@ -414,41 +424,35 @@ export function Privacy() {
       <Section title="Your choices">
         <Q q="How long is data kept?">
           <p>
-            The hosted app keeps your sign-in ID and email for the life of the
-            account. While your channel is connected it keeps its Google token,
-            paired devices and clip records. It schedules a channel and video
-            refresh after six days, with retries if Google is unavailable.
-            Direct OBS keeps the channel details in the plugin settings and the
-            Google token in your system&apos;s secure storage (or in memory for
-            one session) until you disconnect or it detects loss of access.
+            We keep your sign-in ID and email for the life of the account. You
+            can remove clips and archived links from your library without
+            changing files on your computer or videos on YouTube. Keep your own
+            copies. We don’t guarantee storage or availability.
           </p>
         </Q>
         <Q q="Removing access">
           <p>
-            Click <b>Disconnect YouTube</b> in <b>Settings → YouTube</b>, or
-            remove Better Clips in{" "}
-            <Link href={GOOGLE_PERMISSIONS}>your Google Account</Link>. A
-            successful hosted disconnect removes its YouTube token, paired
-            devices and library entries. If you revoke at Google, the app
-            removes these records when it detects the revoked grant. Google
-            revocation affects both routes for the same Google account.
-            Disconnect direct OBS to clear its local connection. The videos stay
-            on YouTube; delete them in YouTube Studio if you want them removed
-            there too.
+            Choose <b>Unpair this OBS</b> in{" "}
+            <b>Tools → Better Clips Settings</b> or remove the device in the app
+            under <b>Settings → Account</b>. This removes its stored refresh
+            token and stops future uploads from that device. To revoke the
+            Google grant itself, remove Better Clips in{" "}
+            <Link href={GOOGLE_PERMISSIONS}>your Google Account</Link>. This can
+            affect other paired devices. Neither action deletes saved edits,
+            local MP4s or YouTube videos.
           </p>
         </Q>
         <Q q="Delete your hosted account or ask a privacy question">
           <p>
-            Disconnecting YouTube does not erase your hosted sign-in account. To
-            delete it, email{" "}
+            To delete your account, email{" "}
             <Link href="mailto:aarshpersonal@proton.me">
               aarshpersonal@proton.me
             </Link>{" "}
             from your sign-in address with the subject “Delete my Better Clips
-            account”. We verify your request before removing the remaining
-            sign-in ID, email and hosted account records. This does not delete
-            videos on YouTube or local recordings. Use the same address for
-            privacy questions. Do not send passwords or tokens.
+            account”. We verify your request before removing your hosted account
+            records and library files. This does not delete videos on YouTube or
+            local recordings. Use the same address for privacy questions. Do not
+            send passwords or tokens.
           </p>
         </Q>
       </Section>
@@ -468,17 +472,19 @@ export function Terms() {
             and the Better Clips plugin for OBS. By using Better Clips you agree
             to them. See also the <Link href="/privacy">privacy policy</Link>.
           </p>
-          <p className="mt-2">Last updated 26 November 2026.</p>
+          <p className="mt-2">Last updated 19 December 2026.</p>
         </>
       }
     >
       <Section title="The service">
         <Q q="What Better Clips is">
           <p>
-            Better Clips is a plugin for OBS and a web app. When you press its
-            hotkey, OBS keeps a local copy and uploads the replay to your
-            YouTube channel. The app lets you watch, rename, share and delete
-            clips uploaded through it.
+            The paired OBS plugin saves replays locally and sends them through
+            Better Clips to your YouTube channel. The web app lists those
+            uploads and lets you edit videos in your browser. Saving a rendered
+            edit downloads the MP4 and, if you’re signed in, stores a private
+            copy in your library. Library limits are 512 MiB per file and 5 GiB
+            per account.
           </p>
         </Q>
         <Q q="Provided as is">
@@ -500,22 +506,36 @@ export function Terms() {
       </Section>
 
       <Section title="YouTube">
-        <Q q="YouTube Terms of Service">
+        <Q q="OBS uploads">
           <p>
-            Better Clips uses YouTube API Services. By using the YouTube
-            features of Better Clips, you agree to be bound by the{" "}
+            Better Clips uses YouTube API Services only to upload OBS replays.
+            By using this feature you agree to be bound by the{" "}
             <Link href={YOUTUBE_TERMS}>YouTube Terms of Service</Link>. Google
-            handles your data as described in the{" "}
+            handles your information as described in the{" "}
             <Link href={GOOGLE_PRIVACY}>Google Privacy Policy</Link>.
           </p>
-        </Q>
-        <Q q="What Better Clips does on your channel">
           <p>
-            With your permission, Better Clips uploads the clips you save in
-            OBS, reads their processing status, and renames, changes the
-            visibility of, or deletes them when you ask. It only changes videos
-            uploaded through Better Clips. You can remove its access at any time
-            in <Link href={GOOGLE_PERMISSIONS}>your Google Account</Link>.
+            Pairing authorizes Better Clips to upload your OBS replays as
+            unlisted videos. Anyone with the link can watch and share them.
+            Google may limit uploads to private. You’re responsible for
+            correctly declaring whether each upload is made for kids.
+          </p>
+        </Q>
+        <Q q="Managing videos and publishing edits">
+          <p>
+            The dashboard doesn’t sync your channel. Removing a link here
+            doesn’t delete the video on YouTube. Manage videos and publish
+            finished edits yourself in <Link href={STUDIO}>YouTube Studio</Link>
+            . Better Clips doesn’t upload edits to YouTube.
+          </p>
+        </Q>
+        <Q q="Permission to import">
+          <p>
+            Only import public or unlisted uploads you control that aren’t made
+            for kids and that you have permission to download and edit under
+            applicable law and platform terms. Neither pairing OBS nor adding a
+            verification code to a description grants those rights. Import is
+            optional and not guaranteed.
           </p>
         </Q>
       </Section>
@@ -523,9 +543,9 @@ export function Terms() {
       <Section title="Your content">
         <Q q="Your clips are yours">
           <p>
-            You keep all rights to your clips. They are stored on your own
-            channel. You let Better Clips handle them only as needed to upload,
-            list, play, rename, share and delete them for you.
+            You keep your rights to your clips. You let Better Clips process,
+            store and deliver your videos only as needed to provide the features
+            you use.
           </p>
         </Q>
         <Q q="What you're responsible for">
@@ -535,8 +555,8 @@ export function Terms() {
               the rules of the games and platforms you use.
             </li>
             <li>
-              Video visibility: anyone with the link can watch an unlisted
-              video. Choose Private to restrict access.
+              Getting any necessary consent to record and upload other people’s
+              voices or images, and choosing who can see anything you publish.
             </li>
           </ul>
         </Q>
@@ -545,8 +565,9 @@ export function Terms() {
       <Section title="Ending">
         <Q q="Disconnect or delete your account">
           <p>
-            You can stop using Better Clips at any time. Disconnect YouTube in{" "}
-            <b>Settings → YouTube</b>. To delete your hosted account, email{" "}
+            You can stop using Better Clips at any time. Unpair OBS in{" "}
+            <b>Tools → Better Clips Settings</b>. To delete your hosted account,
+            email{" "}
             <Link href="mailto:aarshpersonal@proton.me">
               aarshpersonal@proton.me
             </Link>{" "}
