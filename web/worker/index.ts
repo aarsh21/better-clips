@@ -217,6 +217,7 @@ app.delete("/api/clips/:id", async (c) => {
     .run()
 
   if (!result.meta.changes) return c.json({ error: "Clip unavailable." }, 404)
+
   await removeFile(c.env, id)
 
   return c.json({ ok: true })

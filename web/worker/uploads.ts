@@ -307,19 +307,28 @@ export async function cleanup(env: HostedEnv) {
     )
   )
 
+  // First delete rows hidden by an earlier run or a user delete, with their
+  // objects. A row marked in this run is deleted by the next run (15 minutes
+  // later), leaving in-flight PUTs time to finish and delete their own object.
   // The bucket's abort-incomplete lifecycle rule disposes of unfinished parts.
-  const expired = await db
-    .prepare(
-      "UPDATE clips SET deleting=1 WHERE id IN (SELECT id FROM clips WHERE expires<=? LIMIT 20) RETURNING id"
-    )
-    .bind(now)
+  const marked = await db
+    .prepare("SELECT id FROM clips WHERE deleting=1 LIMIT 20")
     .all<{ id: string }>()
 
-  if (!expired.results.length) return
-  await env.EDITS.delete(expired.results.map((row) => `edits/${row.id}`))
-  await db.batch(
-    expired.results.map((row) =>
-      db.prepare("DELETE FROM clips WHERE id=? AND deleting=1").bind(row.id)
+  if (marked.results.length) {
+    await env.EDITS.delete(marked.results.map((row) => `edits/${row.id}`))
+    await db.batch(
+      marked.results.map((row) =>
+        db.prepare("DELETE FROM clips WHERE id=? AND deleting=1").bind(row.id)
+      )
     )
-  )
+  }
+
+  // Mark newly expired rows for the next run.
+  await db
+    .prepare(
+      "UPDATE clips SET deleting=1 WHERE id IN (SELECT id FROM clips WHERE expires<=? AND deleting=0 LIMIT 20)"
+    )
+    .bind(now)
+    .run()
 }
