@@ -385,6 +385,13 @@ def exercise():
             page.get_by_role('button',name='Get verification code').click()
             proof=page.locator('code').inner_text()
             assert proof.startswith('better-clips:')
+            edit_href=page.get_by_role('link',name='Verify and open editor').get_attribute('href')
+            assert edit_href and edit_href.startswith('/apps/?edit=')
+            import_id=edit_href.split('=',1)[1]
+            # M1: re-requesting the same video keeps its proof and row, so the
+            # code already copied into the description still verifies.
+            again=client.post(ROOT+'/import',data={'videoId':VIDEO,'permitted':True},headers=headers)
+            assert again.ok and again.json()=={'id':import_id,'proof':proof}
             page.screenshot(path=out/'proof.png')
             command=service.command
             calls=[]
@@ -395,6 +402,12 @@ def exercise():
             page.get_by_role('link',name='Verify and open editor').click()
             page.get_by_text('4.00 s selected').wait_for(timeout=30000)
             assert calls==[(VIDEO,proof)]
+        # M2: at the 30-row cap, an existing video is refreshed, a new one 429s.
+        for i in range(29):
+            assert client.post(ROOT+'/import',data={'videoId':f'Fill{i:07d}','permitted':True},headers=headers).ok
+        existing=client.post(ROOT+'/import',data={'videoId':VIDEO,'permitted':True},headers=headers)
+        assert existing.ok and existing.json()=={'id':import_id,'proof':proof}
+        assert client.post(ROOT+'/import',data={'videoId':'Extra000000','permitted':True},headers=headers).status==429
         page.set_viewport_size({'width':1366,'height':820})
         check_quick_edit(page,source,out)
         assert len(client.get(BASE+'/api/clips').json()['clips'])==2
