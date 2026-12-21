@@ -131,7 +131,7 @@ class Identity(BaseHTTPRequestHandler):
         if self.server.replay:
             self.server.replay.write_bytes(target)
         status = {**self.server.details['status'], **self.server.status_override}
-        self.reply(dict(id=VIDEO, snippet=dict(channelId=CHANNEL), status=status),status=201)
+        self.reply(dict(id=self.server.video, snippet=dict(channelId=CHANNEL), status=status),status=201)
 
 
 @contextmanager
@@ -139,6 +139,7 @@ def identity(replay=None, port=9393):
     with ThreadingHTTPServer(('127.0.0.1', port), Identity) as server:
         server.replay = replay
         server.expire_access = server.lose_reply = server.lose_probe = False
+        server.video = VIDEO
         server.status_override = {}
         server.codes, server.calls, server.subject = {}, [], 'racer'
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -488,7 +489,12 @@ def check_obs_expiry(client, auth, source, google):
     assert obs_expires(clip) == expires
 
     # OBS's retry query must still recover the receipt after the old 24h expiry.
-    res = client.put(url, headers=query, max_redirects=0)
+    # The earlier seeded clip already holds VIDEO, and clips are unique per video.
+    google.video = 'ExpiryCheck'
+    try:
+        res = client.put(url, headers=query, max_redirects=0)
+    finally:
+        google.video = VIDEO
     assert res.ok and res.json() == {'id': clip}, res.status
     assert obs_expires(clip) is None
     return clip
