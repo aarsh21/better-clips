@@ -2,16 +2,20 @@
 
 import base64
 import hashlib
+import http.client
 import json
 import os
 import secrets
+import sqlite3
 import subprocess
 import sys
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 BASE = os.environ.get('CLIPS_TEST_ORIGIN', 'http://localhost:8787')
 assert urlsplit(BASE).hostname in ('localhost', '127.0.0.1')
@@ -223,6 +227,203 @@ def seed_with_recovery(client, auth, source, google):
     assert google.original == source.read_bytes()
     assert client.get(ROOT+'/obs/status',headers=auth).ok
     return clip
+
+
+REPO = Path(__file__).resolve().parents[3]
+
+
+def local_state():
+    path = os.environ.get('CLIPS_LOCAL_STATE')
+    return Path(path).resolve() if path else REPO / 'web/.wrangler/state'
+
+
+def local_db():
+    files = [
+        path
+        for path in (local_state() / 'v3/d1').glob('*/*.sqlite')
+        if path.name != 'metadata.sqlite'
+    ]
+    assert len(files) == 1, files
+    return files[0]
+
+
+def query_db(sql, params=()):
+    db = sqlite3.connect(local_db(), timeout=15)
+    db.row_factory = sqlite3.Row
+    try:
+        return [dict(row) for row in db.execute(sql, params).fetchall()]
+    finally:
+        db.close()
+
+
+def execute_db(sql, params=()):
+    db = sqlite3.connect(local_db(), timeout=15)
+    try:
+        with db:
+            return db.execute(sql, params).rowcount
+    finally:
+        db.close()
+
+
+def clip_row(clip_id):
+    rows = query_db(
+        'SELECT id,job,upload_id,expires,deleting,parts,size FROM clips WHERE id=?',
+        (clip_id,),
+    )
+    return rows[0] if rows else None
+
+
+def r2_blobs():
+    root = local_state() / 'v3/r2'
+    return {path for path in root.glob('**/blobs/*') if path.is_file()}
+
+
+def valid_mp4(size=64):
+    assert size >= 12
+    data = bytearray(size)
+    data[4:8] = b'ftyp'
+    return bytes(data)
+
+
+def edit_start(client, headers, job_id, size, title='Edit'):
+    return client.post(
+        ROOT + '/upload/start',
+        headers=headers,
+        data=dict(
+            kind='edit',
+            jobId=job_id,
+            title=title,
+            description='',
+            category='',
+            recordedAt='2026-12-01T12:00:00Z',
+            size=size,
+        ),
+    )
+
+
+def edit_cancel(client, headers, job_id):
+    return client.post(
+        ROOT + '/upload/cancel', headers=headers, data=dict(jobId=job_id)
+    )
+
+
+def edit_complete(client, headers, clip_id):
+    return client.post(
+        ROOT + '/upload/complete', headers=headers, data=dict(clipId=clip_id)
+    )
+
+
+def edit_probe(client, headers, clip_id, size):
+    return client.put(
+        ROOT + '/upload/' + clip_id,
+        headers={
+            **headers,
+            'Content-Type': 'video/mp4',
+            'Content-Range': f'bytes */{size}',
+        },
+        max_redirects=0,
+    )
+
+
+def edit_put(client, headers, clip_id, body, offset=0, size=None):
+    size = len(body) if size is None else size
+    return client.put(
+        ROOT + '/upload/' + clip_id,
+        headers={
+            **headers,
+            'Content-Type': 'video/mp4',
+            'Content-Range': f'bytes {offset}-{offset + len(body) - 1}/{size}',
+        },
+        data=body,
+        max_redirects=0,
+    )
+
+
+def edit_delete(client, headers, clip_id):
+    return client.delete(BASE + '/api/clips/' + clip_id, headers=headers)
+
+
+def run_cleanup(client):
+    worker = os.environ.get('CLIPS_WORKER_NAME', 'clips-app')
+    res = client.post(
+        BASE + '/cdn-cgi/local/explorer/api/local/scheduled?worker=' + quote(worker),
+        data={'cron': '*/15 * * * *'},
+    )
+    if res.status == 404:
+        res = client.get(BASE + '/__scheduled?cron=' + quote('*/15 * * * *'))
+        assert res.status == 200 and 'Ran scheduled event' in res.text(), (
+            res.status, res.text()
+        )
+        return
+    assert res.status == 200 and res.json().get('success'), (res.status, res.text())
+
+
+def delete_edit_jobs(job_ids):
+    job_ids = [job_id for job_id in job_ids if job_id]
+    if not job_ids:
+        return
+    marks = ','.join('?' * len(job_ids))
+    execute_db(f'DELETE FROM clips WHERE job IN ({marks})', tuple(job_ids))
+
+
+def session_cookie(client):
+    cookies = client.storage_state()['cookies']
+    return next(cookie['value'] for cookie in cookies if cookie['name'] == 'clips_sid')
+
+
+def edit_start_race(client, headers, job_id, size, count=12):
+    cookie = session_cookie(client)
+    host = urlsplit(BASE)
+    account = headers.get('X-Clips-Account') or headers.get('x-clips-account')
+    databases = client.get(BASE + '/cdn-cgi/local/explorer/api/d1/database').json()['result']
+    database = next(db['uuid'] for db in databases if db['name'] == 'DB')
+    payload = json.dumps(dict(
+        kind='edit',
+        jobId=job_id,
+        title='Race',
+        description='',
+        category='',
+        recordedAt='2026-12-01T12:00:00Z',
+        size=size,
+    )).encode()
+    barrier = threading.Barrier(count)
+
+    def slow_query():
+        conn = http.client.HTTPConnection(host.hostname, host.port or 80, timeout=30)
+        body = json.dumps({
+            'sql': 'WITH RECURSIVE c(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM c WHERE x<5000000) SELECT sum(x) AS s FROM c',
+        }).encode()
+        try:
+            conn.request('POST', BASE + f'/cdn-cgi/local/explorer/api/d1/database/{database}/raw', body=body, headers={'Content-Type': 'application/json'})
+            res = conn.getresponse()
+            res.read()
+        finally:
+            conn.close()
+
+    def one():
+        barrier.wait()
+        conn = http.client.HTTPConnection(host.hostname, host.port or 80, timeout=30)
+        try:
+            conn.request('POST', ROOT + '/upload/start', body=payload, headers={
+                'Content-Type': 'application/json',
+                'Origin': BASE,
+                'X-Clips-Account': account,
+                'Cookie': 'clips_sid=' + cookie,
+            })
+            res = conn.getresponse()
+            body = res.read()
+            return res.status, json.loads(body) if body else {}
+        finally:
+            conn.close()
+
+    slow = threading.Thread(target=slow_query)
+    slow.start()
+    time.sleep(0.05)
+    try:
+        with ThreadPoolExecutor(max_workers=count) as pool:
+            return list(pool.map(lambda _: one(), range(count)))
+    finally:
+        slow.join()
 
 
 if __name__ == '__main__':

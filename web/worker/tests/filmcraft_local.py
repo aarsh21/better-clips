@@ -5,10 +5,32 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
-from playwright.sync_api import sync_playwright
-from library_local import BASE, ROOT, UPLOAD, identity, pair, seed, seed_with_recovery
+from library_local import (
+    BASE,
+    ROOT,
+    UPLOAD,
+    clip_row,
+    delete_edit_jobs,
+    edit_cancel,
+    edit_complete,
+    edit_delete,
+    edit_probe,
+    edit_put,
+    edit_start,
+    edit_start_race,
+    execute_db,
+    identity,
+    pair,
+    r2_blobs,
+    run_cleanup,
+    seed,
+    seed_with_recovery,
+    valid_mp4,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'importer'))
 from test_importer import fixture_server, VIDEO, CHANNEL
@@ -57,7 +79,125 @@ def probe(path):
     ]))["streams"]
 
 
+def check_edit_upload_cancel(client, headers):
+    """A: cancelling a pending edit frees its reservation from the quota."""
+    jobs = []
+    try:
+        jobs = [str(uuid.uuid4()) for _ in range(32)]
+        clips = []
+        for job in jobs:
+            res = edit_start(client, headers, job, 64)
+            assert res.status == 200, (res.status, res.text())
+            clips.append(res.json()['clipId'])
+        full = edit_start(client, headers, str(uuid.uuid4()), 64)
+        assert full.status == 409 and 'Library full' in full.json()['error'], (
+            full.status, full.text()
+        )
+        res = edit_cancel(client, headers, jobs[0])
+        assert res.status == 200 and res.json() == {'ok': True}, (
+            res.status, res.text()
+        )
+        row = clip_row(clips[0])
+        assert row and row['deleting'] == 1 and row['expires'] == 0, row
+        job = str(uuid.uuid4())
+        jobs.append(job)
+        res = edit_start(client, headers, job, 64)
+        assert res.status == 200, (res.status, res.text())
+    finally:
+        delete_edit_jobs(jobs)
+
+
+def check_edit_upload_renew(client, headers):
+    """B: an expired pending upload is renewed in place with a new MPU."""
+    job = str(uuid.uuid4())
+    try:
+        res = edit_start(client, headers, job, 64)
+        assert res.status == 200, (res.status, res.text())
+        clip = res.json()['clipId']
+        before = clip_row(clip)
+        assert before and before['upload_id'] and before['expires'] > 0, before
+        assert execute_db('UPDATE clips SET expires=0 WHERE id=?', (clip,)) == 1
+        res = edit_start(client, headers, job, 64)
+        assert res.status == 200 and res.json()['clipId'] == clip, (
+            res.status, res.text()
+        )
+        after = clip_row(clip)
+        assert after and after['upload_id'] != before['upload_id'], (before, after)
+        assert after['expires'] > 0 and after['parts'] == '[]', after
+        assert after['deleting'] == 0, after
+        probe = edit_probe(client, headers, clip, 64)
+        assert probe.status == 308, (probe.status, probe.text())
+    finally:
+        delete_edit_jobs([job])
+
+
+def check_edit_upload_race(client, headers):
+    """C: concurrent starts for one job all answer with the same clip ID."""
+    jobs = []
+    try:
+        for _ in range(3):
+            job = str(uuid.uuid4())
+            jobs.append(job)
+            results = edit_start_race(client, headers, job, 64)
+            assert all(status == 200 for status, _ in results), results
+            ids = {body.get('clipId') for _, body in results}
+            assert len(ids) == 1, results
+    finally:
+        delete_edit_jobs(jobs)
+
+
+def check_edit_upload_cleanup(client, headers):
+    """D: cleanup marks expired pending rows first, then deletes them next run;
+    deleting a completed clip removes its object and row immediately."""
+    jobs = []
+    try:
+        job = str(uuid.uuid4())
+        jobs.append(job)
+        res = edit_start(client, headers, job, 64)
+        assert res.status == 200, (res.status, res.text())
+        expired = res.json()['clipId']
+        assert execute_db('UPDATE clips SET expires=0 WHERE id=?', (expired,)) == 1
+        run_cleanup(client)
+        for _ in range(50):
+            row = clip_row(expired)
+            if not row or row['deleting'] == 1:
+                break
+            time.sleep(0.1)
+        assert row and row['deleting'] == 1, row
+        run_cleanup(client)
+        for _ in range(50):
+            if clip_row(expired) is None:
+                break
+            time.sleep(0.1)
+        assert clip_row(expired) is None
+
+        job = str(uuid.uuid4())
+        jobs.append(job)
+        payload = valid_mp4(64)
+        res = edit_start(client, headers, job, len(payload))
+        assert res.status == 200, (res.status, res.text())
+        completed = res.json()['clipId']
+        before = r2_blobs()
+        res = edit_put(client, headers, completed, payload)
+        assert res.status == 200 and res.json() == {'id': completed}, (
+            res.status, res.text()
+        )
+        assert clip_row(completed)['upload_id'] is None
+        assert r2_blobs() != before
+        res = edit_complete(client, headers, completed)
+        assert res.status == 200, (res.status, res.text())
+        res = edit_delete(client, headers, completed)
+        assert res.status == 200, (res.status, res.text())
+        assert clip_row(completed) is None
+        assert r2_blobs() == before
+        assert client.get(BASE + '/api/clips/' + completed + '/media', headers=headers).status == 404
+    finally:
+        delete_edit_jobs(jobs)
+
+
 def exercise():
+    from playwright.sync_api import sync_playwright
+
     out = Path(".amp/in/artifacts/filmcraft")
     out.mkdir(parents=True, exist_ok=True)
     source = out / "Practice lap.mp4"
@@ -277,6 +417,10 @@ def exercise():
         assert client.get(edit_url).status==404
         login_calls=['/o/oauth2/v2/auth','/token','/v1/userinfo']
         assert google.calls==login_calls*2+['/token',UPLOAD]*3+['/token']+login_calls
+        check_edit_upload_cancel(client,headers)
+        check_edit_upload_renew(client,headers)
+        check_edit_upload_race(client,headers)
+        check_edit_upload_cleanup(client,headers)
         assert not external,external
         browser.close()
 
