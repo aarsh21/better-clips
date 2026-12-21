@@ -6,6 +6,13 @@ import { validTitle } from "./uploads"
 const path = "/api/library/obs/upload"
 const reconnect = "Pair OBS again to allow YouTube uploads."
 const pending = "YouTube hasn’t confirmed this upload yet. Retry from OBS."
+const day = 86400000
+
+// Google's resumable upload sessions last up to one week (Cloud Storage
+// resumable uploads docs: cloud.google.com/storage/docs/resumable-uploads);
+// YouTube's guide says each session URI has a finite lifetime and returns 404:
+// https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol
+const sessionLifetime = 7 * day
 
 type Session = {
   url: string
@@ -142,7 +149,7 @@ export function obsUploadRoutes(app: Hono<Library>) {
         Number(madeForKids),
         size,
         session,
-        Date.now() + 86400000
+        Date.now() + day
       )
       .run()
 
@@ -220,11 +227,16 @@ export function obsUploadRoutes(app: Hono<Library>) {
       if (final) session.finalAttempted = true
       const sealed = await encrypt(c.env, JSON.stringify(session))
 
+      // Keep the row alive as long as Google's session can recover the upload:
+      // one week after a final attempt, and another day on ordinary checkpoints.
+      const expires =
+        Date.now() + (session.finalAttempted ? sessionLifetime : day)
+
       const saved = await db
         .prepare(
-          "UPDATE obs_uploads SET session_enc=? WHERE id=? AND device=? AND session_enc=?"
+          "UPDATE obs_uploads SET session_enc=?,expires=? WHERE id=? AND device=? AND session_enc=?"
         )
-        .bind(sealed, id, device!, row.session_enc)
+        .bind(sealed, expires, id, device!, row.session_enc)
         .run()
 
       if (!saved.meta.changes) return c.json({ error: pending }, 409)

@@ -120,9 +120,12 @@ class Identity(BaseHTTPRequestHandler):
             self.end_headers()
             return
         assert len(target) == size
-        if length and self.server.lose_reply:
+        if (length and self.server.lose_reply) or (not length and self.server.lose_probe):
             # Commit the last bytes, then close without sending the receipt.
-            self.server.lose_reply = False
+            if length:
+                self.server.lose_reply = False
+            else:
+                self.server.lose_probe = False
             self.close_connection = True
             return
         if self.server.replay:
@@ -135,7 +138,7 @@ class Identity(BaseHTTPRequestHandler):
 def identity(replay=None, port=9393):
     with ThreadingHTTPServer(('127.0.0.1', port), Identity) as server:
         server.replay = replay
-        server.expire_access = server.lose_reply = False
+        server.expire_access = server.lose_reply = server.lose_probe = False
         server.status_override = {}
         server.codes, server.calls, server.subject = {}, [], 'racer'
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -424,6 +427,71 @@ def edit_start_race(client, headers, job_id, size, count=12):
             return list(pool.map(lambda _: one(), range(count)))
     finally:
         slow.join()
+
+
+def obs_expires(clip):
+    rows = query_db('SELECT expires FROM obs_uploads WHERE id=?', (clip,))
+    return rows[0]['expires'] if rows else None
+
+
+def set_obs_expires(clip, expires):
+    execute_db('UPDATE obs_uploads SET expires=? WHERE id=?', (expires, clip))
+
+
+def cleanup_obs(before):
+    execute_db('DELETE FROM obs_uploads WHERE expires<=?', (before,))
+
+
+def check_obs_expiry(client, auth, source, google):
+    """A finalized upload stays recoverable until Google's session expires."""
+    payload = source.read_bytes()
+    size = len(payload)
+    chunk = 8 * 1024 * 1024
+    day = 86400000
+    assert size > chunk
+    start = client.post(ROOT+'/obs/upload/start', headers=auth, data=dict(
+        size=size, title='Expiry check', madeForKids=False, description='Keep the row.',
+        category='Time trials', recordedAt='2026-12-01T12:00:00Z'))
+    assert start.ok, start.status
+    clip = start.json()['clipId']
+    url = ROOT+'/obs/upload/'+clip
+    headers = {**auth, 'Content-Type': 'video/mp4'}
+    query = {**headers, 'Content-Range': f'bytes */{size}'}
+
+    # Ordinary checkpoint: a 401 refresh renews the row's one-day lease.
+    soon = int(time.time() * 1000) + 10000
+    set_obs_expires(clip, soon)
+    google.expire_access = True
+    res = client.put(url, headers={**headers, 'Content-Range': f'bytes 0-{chunk-1}/{size}'},
+                     data=payload[:chunk], max_redirects=0)
+    assert res.status == 308 and res.headers['range'] == f'bytes=0-{chunk-1}', res.status
+    assert not google.expire_access
+    now = int(time.time() * 1000)
+    expires = obs_expires(clip)
+    assert expires and now + 23 * 3600 * 1000 <= expires <= now + 25 * 3600 * 1000, expires
+    cleanup_obs(soon + 1000)
+    assert obs_expires(clip) == expires
+
+    # Final checkpoint: once finalAttempted is set, keep the row for Google's
+    # one-week session lifetime even when the receipt is lost.
+    soon = int(time.time() * 1000) + 10000
+    set_obs_expires(clip, soon)
+    google.lose_reply = google.lose_probe = True
+    res = client.put(url, headers={**headers, 'Content-Range': f'bytes {chunk}-{size-1}/{size}'},
+                     data=payload[chunk:], max_redirects=0)
+    assert res.status == 502, res.status
+    assert not google.lose_reply and not google.lose_probe
+    now = int(time.time() * 1000)
+    expires = obs_expires(clip)
+    assert expires and now + 6 * day <= expires <= now + 8 * day, expires
+    cleanup_obs(soon + 1000)
+    assert obs_expires(clip) == expires
+
+    # OBS's retry query must still recover the receipt after the old 24h expiry.
+    res = client.put(url, headers=query, max_redirects=0)
+    assert res.ok and res.json() == {'id': clip}, res.status
+    assert obs_expires(clip) is None
+    return clip
 
 
 if __name__ == '__main__':
