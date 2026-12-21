@@ -46,15 +46,71 @@ export function uploadRoutes(app: Hono<Library>) {
         sessionUrl: `${new URL(c.req.url).origin}${path}/${clipId}`,
       })
 
-    const previous = await db
-      .prepare("SELECT id,size,deleting FROM clips WHERE user_id=? AND job=?")
-      .bind(userId, jobId)
-      .first<{ id: string; size: number; deleting: number }>()
+    const findPrevious = () =>
+      db
+        .prepare(
+          "SELECT id,size,deleting,upload_id,expires FROM clips WHERE user_id=? AND job=?"
+        )
+        .bind(userId, jobId)
+        .first<{
+          id: string
+          size: number
+          deleting: number
+          upload_id: string | null
+          expires: number | null
+        }>()
 
-    if (previous)
-      return previous.size === size && !previous.deleting
-        ? destination(previous.id)
-        : c.json({ error: "This upload has changed." }, 409)
+    // Reply for a row already created for this job. An expired pending upload
+    // is renewed in place so its id is usable again and the client restarts
+    // from offset 0. Completed rows keep their existing id.
+    const answer = async (previous: {
+      id: string
+      size: number
+      deleting: number
+      upload_id: string | null
+      expires: number | null
+    }) => {
+      if (previous.size !== size || previous.deleting)
+        return c.json({ error: "This upload has changed." }, 409)
+
+      if (!previous.upload_id) return destination(previous.id)
+
+      const now = Date.now()
+
+      if (previous.expires === null || previous.expires > now)
+        return destination(previous.id)
+
+      const upload = await c.env.EDITS.createMultipartUpload(
+        `edits/${previous.id}`
+      )
+
+      const renewed = await db
+        .prepare(
+          "UPDATE clips SET upload_id=?,parts='[]',expires=? WHERE id=? AND deleting=0 AND upload_id IS NOT NULL AND expires<=?"
+        )
+        .bind(upload.uploadId, now + day, previous.id, now)
+        .run()
+
+      if (!renewed.meta.changes) {
+        await upload.abort()
+
+        return c.json({ error: "This upload has changed." }, 409)
+      }
+
+      await c.env.EDITS.resumeMultipartUpload(
+        `edits/${previous.id}`,
+        previous.upload_id
+      )
+        .abort()
+        .catch(() => {})
+
+      return destination(previous.id)
+    }
+
+    const previous = await findPrevious()
+
+    if (previous) return answer(previous)
+
     const id = crypto.randomUUID()
     const upload = await c.env.EDITS.createMultipartUpload(`edits/${id}`)
 
