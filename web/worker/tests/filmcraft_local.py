@@ -245,6 +245,13 @@ def exercise():
             page.get_by_role('button',name='Get verification code').click()
             proof=page.locator('code').inner_text()
             assert proof.startswith('better-clips:')
+            edit_href=page.get_by_role('link',name='Verify and open editor').get_attribute('href')
+            assert edit_href and edit_href.startswith('/apps/?edit=')
+            import_id=edit_href.split('=',1)[1]
+            # M1: re-requesting the same video keeps its proof and row, so the
+            # code already copied into the description still verifies.
+            again=client.post(ROOT+'/import',data={'videoId':VIDEO,'permitted':True},headers=headers)
+            assert again.ok and again.json()=={'id':import_id,'proof':proof}
             page.screenshot(path=out/'proof.png')
             command=service.command
             calls=[]

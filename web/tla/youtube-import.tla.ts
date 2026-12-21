@@ -15,10 +15,15 @@
 // import budget 2 per 10-minute window (for 12), 2 request slots, 2 windows.
 
 type Video = "v1" | "v2";
+
 type Tab = "t1" | "t2";
+
 type SlotId = "s1" | "s2";
+
 type Proof = 0 | 1 | 2 | 3; // 0 = no proof; 1..3 stand for the proof strings
+
 type VideoOrNone = "none" | "v1" | "v2";
+
 type Pc = "idle" | "read" | "budgeted" | "fetched" | "streamed";
 
 type ImportRow = {
@@ -30,23 +35,34 @@ type ImportRow = {
 
 // imports table: imports[video] = {id, proof, expired}
 // (migrations/0017_private_library.sql L57-61, UNIQUE(user_id,videoId) at L60)
-let imports: { v1: ImportRow; v2: ImportRow } = {
+type Imports = { v1: ImportRow; v2: ImportRow };
+
+const imports: Imports = {
   v1: { present: false, id: 0, proof: 0, expired: false },
   v2: { present: false, id: 0, proof: 0, expired: false },
 };
 
 // users.import_window / users.import_count (migrations/0017 L13-14)
-let users: { window: 0 | 1; count: 0 | 1 | 2 } = { window: 0, count: 0 };
+type Users = { window: 0 | 1; count: 0 | 1 | 2 };
+
+const users: Users = { window: 0, count: 0 };
 
 // current 10-minute slot: Math.floor(Date.now() / 600_000) (import.ts L83)
 let clock: 0 | 1 = 0;
 
 // what each browser tab shows and which video that proof is for
-let shownVideo: { t1: VideoOrNone; t2: VideoOrNone } = { t1: "none", t2: "none" };
-let shownProof: { t1: Proof; t2: Proof } = { t1: 0, t2: 0 };
+type ShownVideo = { t1: VideoOrNone; t2: VideoOrNone };
+
+const shownVideo: ShownVideo = { t1: "none", t2: "none" };
+
+type ShownProof = { t1: Proof; t2: Proof };
+
+const shownProof: ShownProof = { t1: 0, t2: 0 };
 
 // proofs the user pasted into the YouTube description
-let description: { p1: boolean; p2: boolean; p3: boolean } = {
+type Description = { p1: boolean; p2: boolean; p3: boolean };
+
+const description: Description = {
   p1: false,
   p2: false,
   p3: false,
@@ -63,7 +79,9 @@ type ReqSlot = {
   recheckProof: Proof;
 };
 
-let slots: { s1: ReqSlot; s2: ReqSlot } = {
+type Slots = { s1: ReqSlot; s2: ReqSlot };
+
+const slots: Slots = {
   s1: {
     pc: "idle",
     sourceId: 0,
@@ -99,10 +117,13 @@ const freshProof = (video: Video): Proof => {
   const selfPresent = video === "v1" ? imports.v1.present : imports.v2.present;
   const otherProof = video === "v1" ? imports.v2.proof : imports.v1.proof;
   const otherPresent = video === "v1" ? imports.v2.present : imports.v1.present;
+
   if ((!selfPresent || selfProof !== 1) && (!otherPresent || otherProof !== 1))
     return 1;
+
   if ((!selfPresent || selfProof !== 2) && (!otherPresent || otherProof !== 2))
     return 2;
+
   return 3;
 };
 
@@ -116,7 +137,9 @@ const proofInDescription = (proof: Proof) =>
 // index.ts L159 returns the current imports.proof for that video.
 const shownMatchesDb = (video: VideoOrNone, proof: Proof): boolean => {
   if (video === "none") return true;
+
   if (video === "v1") return imports.v1.present && imports.v1.proof === proof;
+
   return imports.v2.present && imports.v2.proof === proof;
 };
 
@@ -131,22 +154,22 @@ const streamOk = (slot: SlotId): boolean =>
 // import.ts L27-54: POST /api/library/import
 // INSERT INTO imports(id,user_id,videoId,proof,expires) SELECT ?,?,?,?,?
 // WHERE (SELECT count(*) FROM imports WHERE user_id=?)<30
-// ON CONFLICT(user_id,videoId) DO UPDATE SET expires=excluded.expires,
-// proof=excluded.proof RETURNING id,proof
+// ON CONFLICT(user_id,videoId) DO UPDATE SET expires=excluded.expires
+// RETURNING id,proof
 export const startImport = (tab: Tab, video: Video) => {
   // guard: WHERE count(*)<30 (import.ts L38), scaled 30 -> 2
   if (importCount() < 2) {
-    // fresh proof and expires=Date.now()+3600000 (import.ts L45-46)
-    const proof = freshProof(video);
     if (imports[video].present) {
-      // ON CONFLICT(user_id,videoId) DO UPDATE (import.ts L39): id is kept,
-      // proof and expires are replaced; RETURNING id,proof (L39, L51-52)
-      imports[video].proof = proof;
+      // ON CONFLICT(user_id,videoId) DO UPDATE SET expires=excluded.expires
+      // (import.ts L39): id and proof are kept, expires is refreshed;
+      // RETURNING id,proof (L39, L51-52) returns the existing proof.
       imports[video].expired = false;
       shownVideo[tab] = video;
-      shownProof[tab] = proof;
+      shownProof[tab] = imports[video].proof;
     } else {
-      // new row; id is crypto.randomUUID() (import.ts L42)
+      // new row; proof and expires=Date.now()+3600000 (import.ts L45-46);
+      // id is crypto.randomUUID() (import.ts L42)
+      const proof = freshProof(video);
       imports[video].id = importCount() === 0 ? 1 : 2;
       imports[video].present = true;
       imports[video].proof = proof;
@@ -201,6 +224,7 @@ export const paste = (tab: Tab) => {
 export const importRead = (slot: SlotId, tab: Tab) => {
   // request-slot scheduling guard: a slot carries one request at a time
   if (slots[slot].pc !== "idle" && slots[slot].pc !== "streamed") return;
+
   if (shownVideo[tab] === "v1") {
     // guard: row exists and expires>now (import.ts L73)
     if (imports.v1.present && !imports.v1.expired) {
@@ -245,6 +269,7 @@ export const importRead = (slot: SlotId, tab: Tab) => {
 export const importBudget = (slot: SlotId) => {
   // request-slot scheduling guard
   if (slots[slot].pc !== "read") return;
+
   if (users.window !== clock) {
     // import_window<>?1 branch: window=slot, count=1 (import.ts L87-89)
     users.window = clock;
@@ -272,6 +297,7 @@ export const importBudget = (slot: SlotId) => {
 export const importFetch = (slot: SlotId) => {
   // request-slot scheduling guard
   if (slots[slot].pc !== "budgeted") return;
+
   // guard: description contains source.proof (download.py L43-50)
   if (proofInDescription(slots[slot].sourceProof)) {
     slots[slot].pc = "fetched";
@@ -293,6 +319,7 @@ export const importFetch = (slot: SlotId) => {
 export const importRecheck = (slot: SlotId) => {
   // request-slot scheduling guard
   if (slots[slot].pc !== "fetched") return;
+
   if (
     imports.v1.present &&
     imports.v1.id === slots[slot].sourceId &&
