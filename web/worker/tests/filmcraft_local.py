@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
-from library_local import BASE, ROOT, UPLOAD, identity, pair, seed, seed_with_recovery
+from library_local import BASE, ROOT, UPLOAD, check_obs_expiry, identity, pair, seed, seed_with_recovery
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'importer'))
 from test_importer import fixture_server, VIDEO, CHANNEL
@@ -145,6 +145,8 @@ def exercise():
         media=BASE+'/api/clips/'+clip+'/media'
         assert client.get(media).status==404
         assert client.get(media,headers=auth).status==401
+        expiry=check_obs_expiry(client,auth,source,google)
+        assert client.delete(BASE+'/api/clips/'+expiry,headers=headers).ok
         page.reload()
         page.get_by_text('Practice lap',exact=True).first.wait_for()
         page.wait_for_function('document.querySelector("img[src*=ytimg]")?.naturalWidth > 0')
@@ -276,7 +278,7 @@ def exercise():
         assert client.delete(BASE+'/api/clips/'+saved['id'],headers=headers).ok
         assert client.get(edit_url).status==404
         login_calls=['/o/oauth2/v2/auth','/token','/v1/userinfo']
-        assert google.calls==login_calls*2+['/token',UPLOAD]*3+['/token']+login_calls
+        assert google.calls==login_calls*2+['/token',UPLOAD]*3+['/token']+['/token',UPLOAD,'/token']+login_calls
         assert not external,external
         browser.close()
 
