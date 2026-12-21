@@ -141,6 +141,11 @@ export function uploadRoutes(app: Hono<Library>) {
     if (!inserted.meta.changes) {
       await upload.abort()
 
+      // Another tab may have inserted this job's row after our read above.
+      const raced = await findPrevious()
+
+      if (raced) return answer(raced)
+
       return c.json(
         {
           error:
