@@ -38,9 +38,13 @@
 //   - lastAuth records the latest successful device authentication so D4 can be checked.
 
 type Subject = "s1" | "s2";
+
 type UserId = "u1" | "google:s1" | "google:s2";
+
 type ObsId = 1 | 2;
+
 type FlowKind = "login" | "pair1" | "pair2";
+
 type TabPc =
   | "idle"
   | "connected"
@@ -51,11 +55,15 @@ type TabPc =
   | "upserted"
   | "sessioned"
   | "done";
+
 type CodeId = "c1" | "c2";
+
 type DeviceId = "d1" | "d2";
+
 type DeviceStatus = "active" | "unpaired" | "revoked";
 
 type UserRow = { id: UserId; subject: Subject | null };
+
 type TabSlot = {
   pc: TabPc;
   kind: FlowKind;
@@ -63,15 +71,20 @@ type TabSlot = {
   sub: Subject | null;
   user: UserId | null;
 };
+
 type PairCode = { userId: UserId; challenge: ObsId; expectedUser: UserId | null };
+
 type ExchangeA = { userId: UserId; expectedUser: UserId | null; code: CodeId };
+
 type ExchangeSlot = { pc: "idle" | "deleted" | "done"; a: ExchangeA | null };
+
 type Device = {
   userId: UserId;
   code: CodeId;
   expectedUser: UserId | null;
   status: DeviceStatus;
 };
+
 type ReqSlot = { pc: "idle" | "authed"; device: DeviceId | null };
 
 // Pure helpers and state-update helpers (not exported, so not actions).
@@ -85,8 +98,10 @@ const makeTab = (
   sub: Subject | null,
   user: UserId | null
 ): TabSlot => ({ pc: pc, kind: kind, fUser: fUser, sub: sub, user: user });
+
 const idleExchange = (): ExchangeSlot => ({ pc: "idle", a: null });
 const idleReq = (): ReqSlot => ({ pc: "idle", device: null });
+
 const makeDevice = (
   userId: UserId,
   code: CodeId,
@@ -102,10 +117,12 @@ const makeDevice = (
 const setTab = (tab: 1 | 2, next: TabSlot) => {
   tabs = tabs.map((s, i) => (i === tab - 1 ? next : s));
 };
+
 // identity.ts L195-196, L247-248, L259-260 and L264: flows that throw or finish return /apps/.
 const finishTab = (tab: 1 | 2) => {
   setTab(tab, makeTab("done", "login", null, null, null));
 };
+
 // Advance a tab's pc while keeping the flow's kind/fUser and setting what it holds next.
 const advanceTab = (
   tab: 1 | 2,
@@ -116,19 +133,24 @@ const advanceTab = (
   const s = tabs[tab - 1];
   setTab(tab, makeTab(pc, s.kind, s.fUser, sub, user));
 };
+
 const setExchange = (slot: 1 | 2, next: ExchangeSlot) => {
   exchanges = exchanges.map((e, i) => (i === slot - 1 ? next : e));
 };
+
 const setReq = (slot: 1 | 2, next: ReqSlot) => {
   reqs = reqs.map((r, i) => (i === slot - 1 ? next : r));
 };
+
 // DELETE FROM devices WHERE id=? leaves no active row; lastAuth was an earlier event.
 const setDeviceStatus = (id: DeviceId, status: DeviceStatus) => {
   if (id === "d1" && device1 !== null && device1.status === "active") {
     device1 = makeDevice(device1.userId, device1.code, device1.expectedUser, status);
+
     if (lastAuth === "d1") lastAuth = null;
   } else if (id === "d2" && device2 !== null && device2.status === "active") {
     device2 = makeDevice(device2.userId, device2.code, device2.expectedUser, status);
+
     if (lastAuth === "d2") lastAuth = null;
   }
 };
@@ -137,21 +159,26 @@ const setDeviceStatus = (id: DeviceId, status: DeviceStatus) => {
 // at two rows (u1 and google:s2), so the two rows are the only subjects to match.
 const linkedId = (sub: Subject): UserId | null => {
   if (users[0].subject === sub) return users[0].id;
+
   if (users[1].subject === sub) return users[1].id;
+
   return null;
 };
+
 // identity.ts L250-260: INSERT ... ON CONFLICT(id) DO UPDATE ... WHERE users.subject IS NULL
 // OR users.subject=excluded.subject; false models meta.changes=0 or the DB constraint throw
 // from migration 0017 L11 users_by_subject.
 const upsertUser = (user: UserId, sub: Subject): boolean => {
   if (users.some((u) => u.id !== user && u.subject === sub)) return false;
   const existing = users.find((u) => u.id === user);
+
   if (existing) {
     if (existing.subject !== null && existing.subject !== sub) return false;
     users = users.map((u) => (u.id === user ? { id: user, subject: sub } : u));
   } else {
     users = [...users, { id: user, subject: sub }];
   }
+
   return true;
 };
 
@@ -194,6 +221,7 @@ let lastAuth: DeviceId | null = null;
 // purpose validation L117-121 and OBS return address validation L127-137 are assumed valid.
 export const connect = (tab: 1 | 2, kind: FlowKind) => {
   const slot = tabs[tab - 1];
+
   // Model bound: one in-flight flow per tab (the tab's OAuth cookie from L149-155).
   if (slot.pc !== "idle") return;
   // L142: login has port 0, so f.user is ""; pair has port > 0, so f.user is who?.userId ?? "".
@@ -207,13 +235,17 @@ export const connect = (tab: 1 | 2, kind: FlowKind) => {
 // L198-201 requires a code query param (assumed present).
 export const callbackValidate = (tab: 1 | 2) => {
   const slot = tabs[tab - 1];
+
   // Model bound: only a tab with a connected flow reaches its callback.
   if (slot.pc !== "connected") return;
+
   if (slot.fUser !== null && browserUser !== slot.fUser) {
     // L195-196 throws "Your sign-in changed. Start again."; cookie was deleted at L182.
     finishTab(tab);
+
     return;
   }
+
   advanceTab(tab, "validated", null, null);
 };
 
@@ -223,6 +255,7 @@ export const callbackValidate = (tab: 1 | 2) => {
 // separate profile step confirms.
 export const tokenExchange = (tab: 1 | 2, sub: Subject) => {
   const slot = tabs[tab - 1];
+
   // Model boundary: token exchange runs after callback validation.
   if (slot.pc !== "validated") return;
   advanceTab(tab, "tokenExchanged", sub, null);
@@ -232,8 +265,10 @@ export const tokenExchange = (tab: 1 | 2, sub: Subject) => {
 // me.sub, me.email and me.email_verified (L237-238; assumed verified).
 export const profile = (tab: 1 | 2) => {
   const slot = tabs[tab - 1];
+
   // Model boundary: profile runs after token exchange.
   if (slot.pc !== "tokenExchanged") return;
+
   // L237-238 requires a subject.
   if (slot.sub === null) return;
   advanceTab(tab, "profiled", slot.sub, null);
@@ -243,17 +278,22 @@ export const profile = (tab: 1 | 2) => {
 // user = linked ?? google:${me.sub} (L245), and if (f.user && user !== f.user) throw (L247-248).
 export const userLookup = (tab: 1 | 2) => {
   const slot = tabs[tab - 1];
+
   // Model boundary: user lookup runs after profile.
   if (slot.pc !== "profiled") return;
+
   if (slot.sub === null) return;
   const sub = slot.sub;
   const linked = linkedId(sub);
   const user = linked !== null ? linked : googleId(sub);
+
   if (slot.fUser !== null && user !== slot.fUser) {
     // L247-248 throws "Choose the same account as your library." Flow ends.
     finishTab(tab);
+
     return;
   }
+
   advanceTab(tab, "lookedUp", sub, user);
 };
 
@@ -264,14 +304,19 @@ export const userLookup = (tab: 1 | 2) => {
 // makes a duplicate non-null subject fail at the DB.
 export const userUpsert = (tab: 1 | 2) => {
   const slot = tabs[tab - 1];
+
   // Model boundary: upsert runs after userLookup; slot.user is the id read/computed there.
   if (slot.pc !== "lookedUp") return;
+
   if (slot.user === null || slot.sub === null) return;
+
   if (!upsertUser(slot.user, slot.sub)) {
     // L259-260 throws "Choose the account linked to this library."
     finishTab(tab);
+
     return;
   }
+
   advanceTab(tab, "upserted", slot.sub, slot.user);
 };
 
@@ -280,12 +325,16 @@ export const userUpsert = (tab: 1 | 2) => {
 // L264: login flows return /apps/ after this; pair flows continue to insert a code.
 export const startSession = (tab: 1 | 2) => {
   const slot = tabs[tab - 1];
+
   // Model boundary: startSession runs after userUpsert.
   if (slot.pc !== "upserted") return;
+
   // L262: if (!f.user) await startSession(c, user) -- skipped when f.user is set.
   if (slot.fUser !== null) return;
+
   if (slot.user === null) return;
   browserUser = slot.user;
+
   if (slot.kind === "login") {
     // L264: if (!f.port) return c.redirect("/apps/") -- no pairing code.
     finishTab(tab);
@@ -299,9 +348,12 @@ export const startSession = (tab: 1 | 2) => {
 // The callback redirects the code to the OBS localhost port at L279-282.
 export const insertPairingCode = (tab: 1 | 2) => {
   const slot = tabs[tab - 1];
+
   // L264: login flows (port 0) never insert a pairing code.
   if (slot.kind === "login") return;
+
   if (slot.user === null) return;
+
   // Pair with f.user set skips startSession (L262) and inserts from "upserted";
   // pair with f.user empty runs startSession first and inserts from "sessioned".
   if (
@@ -311,11 +363,13 @@ export const insertPairingCode = (tab: 1 | 2) => {
     return;
   // L145/L274: f.challenge comes from the pair connect query (pair1/pair2).
   const challenge: ObsId = slot.kind === "pair1" ? 1 : 2;
+
   const row: PairCode = {
     userId: slot.user,
     challenge: challenge,
     expectedUser: slot.fUser,
   };
+
   // migration 0017 L18: pairing_codes.hash PRIMARY KEY; one flow per tab.
   if (tab === 1) {
     if (code1 !== null) return;
@@ -324,6 +378,7 @@ export const insertPairingCode = (tab: 1 | 2) => {
     if (code2 !== null) return;
     code2 = row;
   }
+
   finishTab(tab);
 };
 
@@ -334,12 +389,15 @@ export const insertPairingCode = (tab: 1 | 2) => {
 // One action = one atomic DELETE ... RETURNING; the slot holds what it read.
 export const exchangeDelete = (slot: 1 | 2, obs: ObsId, code: CodeId) => {
   const ex = exchanges[slot - 1];
+
   // Model bound: one in-flight exchange request per slot.
   if (ex.pc !== "idle") return;
   // L314: hash=? (code) AND expires>? (assumed unexpired) AND challenge=? (sha256(verifier)=obs).
   const row = code === "c1" ? code1 : code2;
+
   // L319-323: no row -> 401, request ends with no state change.
   if (row === null || row.challenge !== obs) return;
+
   // L314: DELETE ... RETURNING removes exactly this row atomically.
   if (code === "c1") code1 = null;
   else code2 = null;
@@ -354,10 +412,12 @@ export const exchangeDelete = (slot: 1 | 2, obs: ObsId, code: CodeId) => {
 // at L330-341 with crypto.randomUUID() and the uploadToken from L307.
 export const exchangeInsertDevice = (slot: 1 | 2) => {
   const ex = exchanges[slot - 1];
+
   // Model boundary: insert runs after the atomic delete/returning, before which another
   // actor can interleave (the SELECT email await at L325-328 is inside this step).
   if (ex.pc !== "deleted" || ex.a === null) return;
   const a = ex.a;
+
   // migration 0017 L22-27: devices.id PRIMARY KEY and token_hash UNIQUE; each slot inserts
   // at most once (pc becomes "done"), so slot 1 always uses d1/t1 and slot 2 d2/t2.
   if (slot === 1) {
@@ -367,6 +427,7 @@ export const exchangeInsertDevice = (slot: 1 | 2) => {
     if (device2 !== null) return;
     device2 = makeDevice(a.userId, a.code, a.expectedUser, "active");
   }
+
   setExchange(slot, { pc: "done", a: null });
 };
 
@@ -375,10 +436,12 @@ export const exchangeInsertDevice = (slot: 1 | 2) => {
 // RETURNING id AS device,user_id AS userId,...; L43-47 returns 401 if no row; L48 sets who.
 export const deviceRequest = (slot: 1 | 2) => {
   const req = reqs[slot - 1];
+
   // Model bound: one in-flight OBS request per slot.
   if (req.pc !== "idle") return;
   // L36-41: WHERE token_hash=? matches only a present device row (token t1 -> device1).
   const d = slot === 1 ? device1 : device2;
+
   // L43-47: no device -> 401 "unpaired", no state change.
   if (d === null || d.status !== "active") return;
   // L37-38 RETURNING id,user_id: the request slot holds what the middleware read.
@@ -391,6 +454,7 @@ export const deviceRequest = (slot: 1 | 2) => {
 // device. L88-90 DELETE FROM devices WHERE id=? using c.get("who").device (captured in reqs).
 export const unpair = (slot: 1 | 2) => {
   const req = reqs[slot - 1];
+
   // Model boundary: route handler runs after middleware set who.
   if (req.pc !== "authed" || req.device === null) return;
   setDeviceStatus(req.device, "unpaired");
@@ -404,6 +468,7 @@ export const unpairFromBrowser = (target: 1 | 2) => {
   // L53-57: browser session must be signed in.
   if (browserUser === null) return;
   const d = target === 1 ? device1 : device2;
+
   // L96-98: id=? AND user_id=? must match the signed-in browser user.
   if (d === null || d.status !== "active" || d.userId !== browserUser) return;
   setDeviceStatus(target === 1 ? "d1" : "d2", "unpaired");
@@ -415,6 +480,7 @@ export const unpairFromBrowser = (target: 1 | 2) => {
 // token.error === "invalid_grant" runs DELETE FROM devices WHERE id=?.
 export const revoke = (slot: 1 | 2) => {
   const req = reqs[slot - 1];
+
   // Model boundary: uploadAccess is called from an authenticated OBS route.
   if (req.pc !== "authed" || req.device === null) return;
   // L76-82: if the device row is already gone, uploadAccess returns null without deleting.
@@ -430,6 +496,7 @@ export const loginOtherTab = (sub: Subject) => {
   // L240-245: SELECT id FROM users WHERE subject=?; user = linked ?? google:${sub}.
   const linked = linkedId(sub);
   const user = linked !== null ? linked : googleId(sub);
+
   // L250-260: same upsert WHERE and users_by_subject constraint as userUpsert.
   if (!upsertUser(user, sub)) return;
   // hosted.ts L155-161 sets clips_sid for the browser; other tabs share it.
@@ -469,5 +536,6 @@ export const D3 = () =>
 export const D4 = () => {
   if (lastAuth === null) return true;
   const d = lastAuth === "d1" ? device1 : device2;
+
   return d !== null && d.status === "active";
 };
