@@ -62,7 +62,7 @@ export function uploadRoutes(app: Hono<Library>) {
     const inserted = await db
       .prepare(
         `INSERT OR IGNORE INTO clips(id,user_id,title,description,category,recordedAt,uploaded,size,job,upload_id,expires)
-      SELECT ?,?,?,?,?,?,?,?,?,?,? FROM (SELECT coalesce(sum(size),0) used,count(*) total,count(upload_id) pending FROM clips WHERE user_id=? AND videoId IS NULL)
+      SELECT ?,?,?,?,?,?,?,?,?,?,? FROM (SELECT coalesce(sum(size),0) used,count(*) total,count(upload_id) pending FROM clips WHERE user_id=? AND videoId IS NULL AND deleting=0)
       WHERE used+?<=5368709120 AND total<5000 AND pending<32`
       )
       .bind(
@@ -208,6 +208,24 @@ export function uploadRoutes(app: Hono<Library>) {
       status: "ready",
       url: `${new URL(c.req.url).origin}/apps/?edit=${id}`,
     })
+  })
+
+  app.post(path + "/cancel", async (c) => {
+    const { userId } = c.get("who")
+    const { jobId } = await c.req.json()
+
+    if (!isText(jobId) || !/^[a-f0-9-]{36}$/.test(jobId))
+      return c.json({ error: "Invalid upload." }, 400)
+
+    // Hide the pending reservation so cleanup disposes of its object and row.
+    // Completed rows (upload_id NULL) are never touched; no row is still ok.
+    await c.env.DB.prepare(
+      "UPDATE clips SET deleting=1,expires=0 WHERE user_id=? AND job=? AND upload_id IS NOT NULL"
+    )
+      .bind(userId, jobId)
+      .run()
+
+    return c.json({ ok: true })
   })
 }
 

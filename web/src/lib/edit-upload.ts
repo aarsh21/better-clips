@@ -258,13 +258,14 @@ export function useUploads() {
   async function remove(id: string) {
     checkAccount(account)
     pause(id)
-    await navigator.locks.request(lock(id), () =>
-      store("readwrite", (jobs, files) => {
+    await navigator.locks.request(lock(id), async () => {
+      await api.cancelEditUpload(id)
+      await store("readwrite", (jobs, files) => {
         files.delete([account, id])
 
         return jobs.delete([account, id])
       })
-    )
+    })
     refresh(true)
   }
 

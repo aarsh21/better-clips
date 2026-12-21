@@ -231,6 +231,8 @@ export const api = {
     ),
   finishEditUpload: (clipId: string) =>
     request<{ url: string }>("/api/library/upload/complete", json({ clipId })),
+  cancelEditUpload: (jobId: string) =>
+    request<{ ok: true }>("/api/library/upload/cancel", json({ jobId })),
   removeDevice: (id: string) =>
     request<{ unpaired: true }>(
       `/api/library/devices/${encodeURIComponent(id)}`,
