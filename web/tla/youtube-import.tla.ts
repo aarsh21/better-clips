@@ -101,7 +101,7 @@ const slots: Slots = {
 };
 
 // set when startImport returns 429 for a video that already has an import row
-let refusedExisting: boolean = false;
+const refusedExisting: boolean = false;
 
 // ---- pure helpers ----
 
@@ -152,23 +152,26 @@ const streamOk = (slot: SlotId): boolean =>
 // ---- actions ----
 
 // import.ts L27-54: POST /api/library/import
-// INSERT INTO imports(id,user_id,videoId,proof,expires) SELECT ?,?,?,?,?
-// WHERE (SELECT count(*) FROM imports WHERE user_id=?)<30
+// INSERT INTO imports(id,user_id,videoId,proof,expires) SELECT ?1,?2,?3,?4,?5
+// WHERE (SELECT count(*) FROM imports WHERE user_id=?2)<30
+// OR EXISTS(SELECT 1 FROM imports WHERE user_id=?2 AND videoId=?3)
 // ON CONFLICT(user_id,videoId) DO UPDATE SET expires=excluded.expires
 // RETURNING id,proof
 export const startImport = (tab: Tab, video: Video) => {
-  // guard: WHERE count(*)<30 (import.ts L38), scaled 30 -> 2
-  if (importCount() < 2) {
+  // guard: WHERE count(*)<30 OR EXISTS(row for this user and videoId)
+  // (import.ts L38-39), scaled 30 -> 2: an existing row always passes; new
+  // videos stay capped at 2.
+  if (importCount() < 2 || imports[video].present) {
     if (imports[video].present) {
       // ON CONFLICT(user_id,videoId) DO UPDATE SET expires=excluded.expires
-      // (import.ts L39): id and proof are kept, expires is refreshed;
-      // RETURNING id,proof (L39, L51-52) returns the existing proof.
+      // (import.ts L40): id and proof are kept, expires is refreshed;
+      // RETURNING id,proof (L40) returns the existing proof.
       imports[video].expired = false;
       shownVideo[tab] = video;
       shownProof[tab] = imports[video].proof;
     } else {
-      // new row; proof and expires=Date.now()+3600000 (import.ts L45-46);
-      // id is crypto.randomUUID() (import.ts L42)
+      // new row; proof and expires=Date.now()+3600000 (import.ts L46-47);
+      // id is crypto.randomUUID() (import.ts L43)
       const proof = freshProof(video);
       imports[video].id = importCount() === 0 ? 1 : 2;
       imports[video].present = true;
@@ -177,12 +180,9 @@ export const startImport = (tab: Tab, video: Video) => {
       shownVideo[tab] = video;
       shownProof[tab] = proof;
     }
-  } else if (imports[video].present) {
-    // WHERE count(*)<30 yields no row, so ON CONFLICT never runs; result is
-    // null and the route returns 429 (import.ts L51-53) even for an existing
-    // video.
-    refusedExisting = true;
   }
+  // else: WHERE yields no row (new video at the cap), result is null and the
+  // route returns 429 (import.ts L51-53); refusedExisting stays false.
 };
 
 // index.ts L148-181 (imports fallback L158-180): GET /api/clips/:id

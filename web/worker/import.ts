@@ -35,7 +35,8 @@ export function importRoutes(app: Hono<Library>) {
 
     const result = await c.env.DB.prepare(
       `INSERT INTO imports(id,user_id,videoId,proof,expires)
-      SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM imports WHERE user_id=?)<30
+      SELECT ?1,?2,?3,?4,?5 WHERE (SELECT count(*) FROM imports WHERE user_id=?2)<30
+      OR EXISTS(SELECT 1 FROM imports WHERE user_id=?2 AND videoId=?3)
       ON CONFLICT(user_id,videoId) DO UPDATE SET expires=excluded.expires RETURNING id,proof`
     )
       .bind(
@@ -43,8 +44,7 @@ export function importRoutes(app: Hono<Library>) {
         user,
         videoId,
         "better-clips:" + crypto.randomUUID().replaceAll("-", ""),
-        Date.now() + 3600000,
-        user
+        Date.now() + 3600000
       )
       .first()
 
