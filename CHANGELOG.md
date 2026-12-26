@@ -3,6 +3,14 @@
 All notable changes. The plugin follows [semantic versioning](https://semver.org);
 the web app ships from `main`.
 
+## [0.7.1] - 2026-12-26
+
+- HEVC replays now report the correct color sampling and bit depth in MP4 files.
+- When Better Clips cannot identify the focused app on Windows or Hyprland,
+  it uses the OBS scene instead of a window title in clip metadata.
+- Building the macOS installer no longer removes existing `package` or `temp`
+  directories in the install prefix.
+
 ## [0.7.0] - 2026-12-19
 
 - **Pair each computer again after upgrading.** The new upload flow is incompatible
@@ -226,6 +234,7 @@ the web app ships from `main`.
   clips to Cloudflare R2 without writing them to disk.
 - The clips web app to browse, preview, trim, keep, delete and share clips.
 
+[0.7.1]: https://github.com/aarsh21/better-clips/releases/tag/0.7.1
 [0.7.0]: https://github.com/aarsh21/better-clips/releases/tag/0.7.0
 [0.6.0]: https://github.com/aarsh21/better-clips/releases/tag/0.6.0
 [0.5.0]: https://github.com/aarsh21/better-clips/releases/tag/0.5.0
