@@ -94,7 +94,11 @@ jobs:
           EOF
           for transport in protocol native; do
             echo "Testing $transport with a fresh local database"
-            if [[ $transport == native ]]; then export CLIPS_UPLOAD_PROBE="$lab/probe"; fi
+            args=(--transport-only)
+            if [[ $transport == native ]]; then
+              export CLIPS_UPLOAD_PROBE="$lab/probe"
+              args=()
+            fi
             node_modules/.bin/wrangler d1 migrations apply clips-app --local -c wrangler.app.jsonc
             setsid node_modules/.bin/wrangler dev --local -c wrangler.app.jsonc \
               --ip 127.0.0.1 --port 8787 > "$lab/worker.log" 2>&1 &
@@ -102,7 +106,7 @@ jobs:
             curl -sS --retry 30 --retry-delay 1 --retry-connrefused --max-time 5 \
               "$CLIPS_TEST_ORIGIN/api/me" | jq -e '.auth == "google"'
             # Request URLs and assertion payloads can contain temporary credentials.
-            if ! (cd "$lab" && python web/worker/tests/filmcraft_local.py) > "$lab/test.log" 2>&1; then
+            if ! (cd "$lab" && python web/worker/tests/filmcraft_local.py "${args[@]}") > "$lab/test.log" 2>&1; then
               grep -E '^  File ".*/(filmcraft|library)_local.py", line [0-9]+' "$lab/test.log" || true
               exit 1
             fi

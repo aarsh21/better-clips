@@ -286,6 +286,12 @@ def exercise():
         media=BASE+'/api/clips/'+clip+'/media'
         assert client.get(media).status==404
         assert client.get(media,headers=auth).status==401
+        # Only seed() varies by transport. CI continues through both editors
+        # with the native upload; standalone runs still cover the full flow.
+        if sys.argv[1:] == ['--transport-only']:
+            assert not external,external
+            browser.close()
+            return
         expiry=check_obs_expiry(client,auth,source,google)
         assert client.delete(BASE+'/api/clips/'+expiry,headers=headers).ok
         page.reload()
