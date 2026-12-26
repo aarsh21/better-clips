@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "python3 tools/filmcraft.py && vite",
     "build": "python3 tools/filmcraft.py && pnpm cf-typegen && tsc -b && vite build",
-    "lint": "eslint . && oxlint",
+    "lint": "eslint . --cache --cache-strategy content --cache-location node_modules/.cache/eslint && oxlint",
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
@@ -15,7 +15,7 @@
     "deploy": "pnpm preflight && wrangler deploy -c wrangler.app.jsonc",
     "cf-typegen": "wrangler types -c wrangler.app.jsonc",
     "doctor": "react-doctor --blocking warning",
-    "check": "pnpm cf-typegen && tsc -b && eslint . && oxlint && react-doctor --blocking warning"
+    "check": "pnpm cf-typegen && tsc -b && pnpm lint && react-doctor --blocking warning"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
