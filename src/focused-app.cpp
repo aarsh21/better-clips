@@ -16,15 +16,14 @@
 #include <cwchar>
 #include <vector>
 
-static std::string utf8(const wchar_t *text, int length = -1)
+static std::string utf8(const wchar_t *text)
 {
-	int bytes = WideCharToMultiByte(CP_UTF8, 0, text, length, nullptr, 0, nullptr, nullptr);
+	int bytes = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
 	if (bytes <= 0)
 		return "";
 	std::string out((size_t)bytes, '\0');
-	WideCharToMultiByte(CP_UTF8, 0, text, length, out.data(), bytes, nullptr, nullptr);
-	if (length == -1)
-		out.pop_back(); /* the terminator */
+	WideCharToMultiByte(CP_UTF8, 0, text, -1, out.data(), bytes, nullptr, nullptr);
+	out.pop_back(); /* the terminator */
 	return out;
 }
 
@@ -66,13 +65,8 @@ std::string focused_app_name()
 		return "";
 
 	HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-	if (!process) {
-		/* Some anti-cheat protected games refuse even this; their window
-		 * title is usually just the game's name. */
-		wchar_t title[256];
-		int length = GetWindowTextW(window, title, 256);
-		return length > 0 ? utf8(title, length) : "";
-	}
+	if (!process)
+		return "";
 	wchar_t path[1024];
 	DWORD length = 1024;
 	BOOL ok = QueryFullProcessImageNameW(process, 0, path, &length);
@@ -250,7 +244,7 @@ std::string focused_app_name()
 			app = obs_data_get_string(window, "initialClass");
 		name = desktop_name(app);
 		if (name.empty())
-			name = app.empty() ? obs_data_get_string(window, "title") : app;
+			name = app;
 	}
 	obs_data_release(window);
 	return name;
