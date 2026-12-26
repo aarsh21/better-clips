@@ -34,7 +34,8 @@ jobs:
       - name: Types, lint and React Doctor
         run: pnpm check
       - name: Build
-        run: pnpm build
+        # pnpm check already generated Worker types and checked all TS projects.
+        run: python3 tools/filmcraft.py && pnpm exec vite build
       - name: Upgrade a populated YouTube library
         run: python3 worker/tests/migration.py
       - name: Build and test the YouTube importer offline
