@@ -119,7 +119,7 @@ export function identityRoutes(app: Hono<Library>) {
       (purpose === "login" && q.obs_port !== undefined)
     )
       return c.json({ error: "Invalid purpose" }, 400)
-    const who = await signedIn(c)
+    const who = purpose === "pair" ? await signedIn(c) : null
 
     const port = Number(q.obs_port ?? 0),
       obsState = q.obs_state ?? ""
