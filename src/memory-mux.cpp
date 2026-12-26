@@ -411,7 +411,7 @@ bool write_hvcc(Writer &w, const ParamSets &ps, std::string &error)
 	b.get(4); /* sps_video_parameter_set_id */
 	uint32_t sub_layers = b.get(3);
 	uint32_t nested = b.get(1);
-	b.get(88); /* general profile, tier and level */
+	b.get(96); /* general profile, tier and level */
 	bool profile_present[8] = {false}, level_present[8] = {false};
 	for (uint32_t i = 0; i < sub_layers; i++) {
 		profile_present[i] = b.get(1);

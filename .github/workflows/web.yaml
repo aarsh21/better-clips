@@ -3,9 +3,9 @@ run-name: Web app checks for ${{ github.ref_name }} 🌐
 on:
   push:
     branches: [main]
-    paths: ['web/**', 'src/library*', 'src/replay.hpp', 'src/uploader.cpp', 'src/tests/upload-recovery.cpp', '.github/workflows/web.yaml']
+    paths: ['web/**', 'src/library*', 'src/replay.hpp', 'src/uploader.cpp', 'src/memory-mux.cpp', 'src/tests/*.cpp', '.github/workflows/web.yaml']
   pull_request:
-    paths: ['web/**', 'src/library*', 'src/replay.hpp', 'src/uploader.cpp', 'src/tests/upload-recovery.cpp', '.github/workflows/web.yaml']
+    paths: ['web/**', 'src/library*', 'src/replay.hpp', 'src/uploader.cpp', 'src/memory-mux.cpp', 'src/tests/*.cpp', '.github/workflows/web.yaml']
   workflow_dispatch:
   workflow_call:
 permissions:
@@ -67,6 +67,10 @@ jobs:
 
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg libobs-dev qt6-base-dev libcurl4-openssl-dev
+          c++ -std=c++17 -fPIC -I../src -I/usr/include/obs ../src/tests/hevc.cpp ../src/memory-mux.cpp \
+            $(pkg-config --cflags --libs Qt6Core) -lobs -o "$lab/hevc"
+          ffmpeg -loglevel error -f lavfi -i color=red:size=128x96,format=yuv420p10le -frames:v 1 \
+            -c:v libx265 -x265-params pools=none:log-level=error -f hevc - | "$lab/hevc"
           c++ -std=c++17 -fPIC -I../src -I/usr/include/obs ../src/tests/upload-recovery.cpp \
             ../src/uploader.cpp ../src/library-upload.cpp $(pkg-config --cflags --libs Qt6Core libcurl) -lobs -o "$lab/recovery"
           "$lab/recovery"
