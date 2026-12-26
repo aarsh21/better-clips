@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import io
 from pathlib import Path
+import shutil
 import tempfile
 from urllib.request import urlopen
 import zipfile
@@ -29,10 +30,12 @@ with tempfile.TemporaryDirectory(dir=parent) as tmp, zipfile.ZipFile(io.BytesIO(
     # The raw WASM exceeds Workers Assets' 25 MiB per-file limit. Keep it as
     # a gzip payload and decompress explicitly (no server header required).
     wasm = app / 'filmcraft_web_bg.wasm'
-    packed = gzip.compress(wasm.read_bytes(), compresslevel=9, mtime=0)
-    if len(packed) > 25 * 1024 * 1024:
+    packed = wasm.with_suffix('.bin')
+    with wasm.open('rb') as source, packed.open('wb') as output:
+        with gzip.GzipFile(filename='', mode='wb', fileobj=output, compresslevel=9, mtime=0) as stream:
+            shutil.copyfileobj(source, stream)
+    if packed.stat().st_size > 25 * 1024 * 1024:
         raise SystemExit('Compressed FilmCraft exceeds the asset limit')
-    wasm.with_suffix('.bin').write_bytes(packed)
     wasm.unlink()
     index = app / 'index.html'
     html = index.read_text()
