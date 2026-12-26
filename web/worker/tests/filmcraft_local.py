@@ -286,6 +286,9 @@ def exercise():
         media=BASE+'/api/clips/'+clip+'/media'
         assert client.get(media).status==404
         assert client.get(media,headers=auth).status==401
+        login_calls=['/o/oauth2/v2/auth','/token','/v1/userinfo']
+        upload_calls=login_calls*2+['/token',UPLOAD]*3+['/token']
+        assert google.calls==upload_calls,google.calls
         # Only seed() varies by transport. CI continues through both editors
         # with the native upload; standalone runs still cover the full flow.
         if sys.argv[1:] == ['--transport-only']:
@@ -437,8 +440,7 @@ def exercise():
         assert client.get(item).status==404 and client.get(edit_url).ok
         assert client.delete(BASE+'/api/clips/'+saved['id'],headers=headers).ok
         assert client.get(edit_url).status==404
-        login_calls=['/o/oauth2/v2/auth','/token','/v1/userinfo']
-        assert google.calls==login_calls*2+['/token',UPLOAD]*3+['/token']+['/token',UPLOAD,'/token']+login_calls
+        assert google.calls==upload_calls+['/token',UPLOAD,'/token']+login_calls
         check_edit_upload_cancel(client,headers)
         check_edit_upload_renew(client,headers)
         check_edit_upload_race(client,headers)
