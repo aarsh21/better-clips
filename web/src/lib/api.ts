@@ -57,6 +57,9 @@ export function localDay(d: Date) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
+const dayFormats: Partial<Record<"short" | "withYear", Intl.DateTimeFormat>> =
+  {}
+
 export function dayLabel(day: string) {
   const today = new Date()
   const yesterday = new Date(today.getTime() - 86_400_000)
@@ -67,12 +70,26 @@ export function dayLabel(day: string) {
   const [y, mo, d] = day.split("-").map(Number)
   const date = new Date(y, mo - 1, d)
 
-  return date.toLocaleDateString(undefined, {
+  if (Number.isNaN(date.getTime())) return date.toLocaleDateString()
+
+  // Project the normalized local day into UTC so cached formats survive time zone changes.
+  const utcDay = new Date(0).setUTCFullYear(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate()
+  )
+
+  const key = y === today.getFullYear() ? "short" : "withYear"
+
+  dayFormats[key] ??= new Intl.DateTimeFormat(undefined, {
+    timeZone: "UTC",
     weekday: "short",
     day: "numeric",
     month: "short",
-    ...(y !== today.getFullYear() && { year: "numeric" }),
+    ...(key === "withYear" && { year: "numeric" }),
   })
+
+  return dayFormats[key].format(utcDay)
 }
 
 export function formatDuration(seconds: number) {
