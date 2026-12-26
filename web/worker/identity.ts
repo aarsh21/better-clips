@@ -323,13 +323,8 @@ export function identityRoutes(app: Hono<Library>) {
       )
 
     const email = await db
-      .prepare("SELECT email FROM users WHERE id=?")
-      .bind(a.user_id)
-      .first<string>("email")
-
-    await db
       .prepare(
-        "INSERT INTO devices(id,user_id,token_hash,last_seen,refresh_enc) VALUES(?,?,?,?,?)"
+        "INSERT INTO devices(id,user_id,token_hash,last_seen,refresh_enc) VALUES(?,?,?,?,?) RETURNING (SELECT email FROM users WHERE id=devices.user_id) AS email"
       )
       .bind(
         crypto.randomUUID(),
@@ -338,7 +333,7 @@ export function identityRoutes(app: Hono<Library>) {
         Date.now(),
         a.refresh_enc
       )
-      .run()
+      .first<string>("email")
 
     return c.json({ accountId: a.user_id, email, uploadToken })
   })
